@@ -130,9 +130,17 @@ export async function bootstrapAdmin() {
   console.log(`[auth] created first admin user ${email}`);
 }
 
+/**
+ * Client IP as seen by our own reverse proxy (Caddy). The proxy appends the real peer address to
+ * X-Forwarded-For, so we read the right-most entry; earlier entries are client-supplied and spoofable.
+ * Set CDR_PROXY_HOPS if there is more than one proxy in front (e.g. a load balancer + Caddy).
+ */
 export function clientIp(req: Request): string | null {
   const xf = req.headers.get("x-forwarded-for");
-  return xf ? xf.split(",")[0].trim() : req.headers.get("x-real-ip");
+  if (!xf) return req.headers.get("x-real-ip");
+  const parts = xf.split(",").map((s) => s.trim()).filter(Boolean);
+  const hops = Math.max(1, Number(process.env.CDR_PROXY_HOPS ?? 1));
+  return parts[Math.max(0, parts.length - hops)] ?? null;
 }
 
 /** Who made this request (set by the proxy after it authenticated the caller). */

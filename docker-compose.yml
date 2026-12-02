@@ -1,0 +1,53 @@
+# Production-style stack. On AWS, DATABASE_URL points at RDS and the `db` service is not started.
+# Local / staging with a bundled database:  docker compose --profile localdb up -d
+services:
+  app:
+    build: .
+    image: cdr-purifier:latest
+    restart: unless-stopped
+    init: true
+    env_file: .env
+    environment:
+      NODE_ENV: production
+    volumes:
+      - appdata:/app/data
+    expose:
+      - "3000"
+    # Uncomment if you enable tcp/udp listeners (CDR_LISTEN_PORTS); keep them firewalled to your dialer IPs.
+    # ports:
+    #   - "5060:5060"
+    #   - "5514:5514/udp"
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+
+  caddy:
+    image: caddy:2.8.4
+    restart: unless-stopped
+    depends_on: [app]
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+      - caddyconfig:/config
+
+  db:
+    profiles: ["localdb"]
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: cdr
+      POSTGRES_PASSWORD: ${LOCAL_DB_PASSWORD:-change-me}
+      POSTGRES_DB: cdr
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+volumes:
+  appdata:
+  caddydata:
+  caddyconfig:
+  pgdata:

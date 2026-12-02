@@ -1,0 +1,11 @@
+# Automatic HTTPS (Let's Encrypt) for $DOMAIN. Point the domain's A record at the server first.
+{$DOMAIN} {
+	encode zstd gzip
+	request_body {
+		max_size 60MB
+	}
+	reverse_proxy app:3000 {
+		# keep the live SSE feed streaming
+		flush_interval -1
+	}
+}

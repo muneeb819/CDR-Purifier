@@ -26,7 +26,6 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
-  output: "standalone",
   poweredByHeader: false,
   experimental: {
     // Proxy buffers request bodies; without this, uploads over 10 MB are silently truncated.
