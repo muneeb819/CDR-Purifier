@@ -1,3 +1,4 @@
+import { DEFAULT_STATUS_MAP, SYSTEM_USERS, lookupStatus, type StatusCategory, type StatusMap } from "./vicidial";
 import { createHash } from "node:crypto";
 import Papa from "papaparse";
 import { parsePhoneNumberFromString } from "libphonenumber-js/max";
@@ -211,6 +212,15 @@ export function classifyOutcome(answered: boolean, disp: string | null): string 
   return "unknown";
 }
 
+function vicidialOutcome(category: StatusCategory, code: string): string {
+  switch (category) {
+    case "human": return "answered";
+    case "noanswer": return code === "B" || code === "AB" ? "busy" : "noanswer";
+    case "bad": return "failed";
+    default: return category; // machine, dropped, notdialed
+  }
+}
+
 /* ------------------------------------------------------------ text parsing */
 
 function unwrap(j: unknown): RawRecord[] {
@@ -261,6 +271,8 @@ export function parseText(text: string): RawRecord[] {
 export type ScrubOptions = {
   source?: string;
   dropInvalid?: boolean;
+  /** Vicidial status table; defaults to the built-in one */
+  statusMap?: StatusMap;
 };
 
 export type ScrubStats = {
@@ -295,10 +307,15 @@ export function scrubOne(row: RawRecord, opts: ScrubOptions = {}): ScrubbedCdr |
   const duration = parseDuration(f.duration) ?? 0;
   const billedDuration = parseDuration(f.billed_duration);
   const disp = isEmpty(f.disposition) ? null : String(f.disposition).trim();
-  const answered = deriveAnswered(duration, f.answered, disp);
-  const failed = isFailedDisposition(disp);
+  const rule = lookupStatus(opts.statusMap ?? DEFAULT_STATUS_MAP, disp);
+  const explicitAnswered = parseBool(f.answered);
+  const answered = rule
+    ? (explicitAnswered ?? (rule.category === "human" || rule.category === "dropped"))
+    : deriveAnswered(duration, f.answered, disp);
+  const failed = rule ? rule.category === "bad" : isFailedDisposition(disp);
   const callid = isEmpty(f.callid) ? null : String(f.callid).trim();
-  const transferred = parseBool(f.transferred);
+  // A Vicidial status says for every call whether it was transferred, so history is transfer-labelled.
+  const transferred = parseBool(f.transferred) ?? (rule ? !!rule.transfer : null);
 
   const str = (v: unknown) => (isEmpty(v) ? null : String(v).trim());
   const dedupeKey = callid ? `id:${callid}` : `h:${hashRow(row)}`;
@@ -308,7 +325,10 @@ export function scrubOne(row: RawRecord, opts: ScrubOptions = {}): ScrubbedCdr |
   const latency = parseNum(f.latency);
   const packetLoss = parseNum(f.packet_loss);
   const sipCode = extractSipCode(disp, f.sip_code);
-  const outcome = classifyOutcome(answered, disp);
+  const outcome = rule ? vicidialOutcome(rule.category, rule.code) : classifyOutcome(answered, disp);
+  const agentRaw = str(f.agent);
+  const agent = agentRaw && !SYSTEM_USERS.has(agentRaw.toUpperCase()) ? agentRaw : null;
+  const campaign = str(f.campaign);
   const trunk = isEmpty(f.trunk) ? null : String(f.trunk).trim();
   const dstPatternOk = !!dst.number && /^[2-9]\d{2}[2-9]\d{6}$/.test(dst.number);
   const q: Quality = scoreCdr({
@@ -322,6 +342,7 @@ export function scrubOne(row: RawRecord, opts: ScrubOptions = {}): ScrubbedCdr |
     disposition: disp,
     stateCode: dst.stateCode,
     numberType: dst.numberType,
+    statusKnown: !!rule,
   });
 
   return {
@@ -342,14 +363,20 @@ export function scrubOne(row: RawRecord, opts: ScrubOptions = {}): ScrubbedCdr |
     srcState: src.stateCode ?? str(f.src_state),
     numberType: dst.numberType,
     valid: dst.valid,
-    account: str(f.account),
+    account: str(f.account) ?? campaign,
+    campaign,
+    agent,
+    listId: str(f.list_id),
+    leadId: str(f.lead_id),
+    statusCategory: rule?.category ?? null,
+    sale: rule ? !!rule.sale : null,
     jurisdiction: str(f.jurisdiction),
     srcIp: str(f.src_ip),
     source: opts.source ?? str(f.source) ?? "api",
     direction: str(f.direction),
     disposition: disp,
     answered,
-    success: answered && dst.valid && !failed,
+    success: rule ? rule.category === "human" && dst.valid : answered && dst.valid && !failed,
     transferred,
     rate: parseNum(f.rate),
     cost: parseNum(f.cost),

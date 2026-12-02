@@ -1,3 +1,4 @@
+import { getStatusMap } from "./status-store";
 import { fail, flag, json, readInput } from "./http";
 import { ingestRecords } from "./pipeline";
 import { scrubRecords } from "./scrub";
@@ -10,7 +11,7 @@ export function ingestHandler(source: string, persistDefault: boolean) {
       const dropInvalid = flag(req, options, "drop_invalid", false);
       const src = typeof options.source === "string" ? options.source : source;
       if (!persist) {
-        const { records, stats } = scrubRecords(rows, { source: src, dropInvalid });
+        const { records, stats } = scrubRecords(rows, { source: src, dropInvalid, statusMap: await getStatusMap() });
         return json({
           persisted: false,
           stats,

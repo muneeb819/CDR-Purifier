@@ -1,5 +1,7 @@
 import { db } from "@/db";
 import { sql } from "drizzle-orm";
+import { checkNumbers } from "./suppression";
+import { getStatusMap } from "./status-store";
 import { scrubRecords, type RawRecord, type ScrubbedCdr } from "./scrub";
 
 export const ALPHA = 5;
@@ -10,22 +12,27 @@ type Level = "account" | "state" | "area" | "number";
 async function loadGlobal(): Promise<Grp> {
   const r = await db.execute(sql`
     select count(*)::int n, coalesce(sum(answered::int),0)::int ans, coalesce(sum(success::int),0)::int suc,
-      count(transferred)::int tn, coalesce(sum(transferred::int),0)::int tx from cdrs`);
+      count(transferred)::int tn, coalesce(sum(transferred::int),0)::int tx from cdrs where not quarantined`);
   const x = r.rows[0] as Grp;
   return { n: Number(x.n), ans: Number(x.ans), suc: Number(x.suc), tn: Number(x.tn), tx: Number(x.tx) };
 }
 
+const GROUP_CHUNK = 10_000;
+
 async function loadGroups(col: string, keys: string[]): Promise<Map<string, Grp>> {
   const m = new Map<string, Grp>();
-  if (!keys.length) return m;
   const id = sql.identifier(col);
-  const r = await db.execute(sql`
-    select ${id}::text k, count(*)::int n, coalesce(sum(answered::int),0)::int ans, coalesce(sum(success::int),0)::int suc,
-      count(transferred)::int tn, coalesce(sum(transferred::int),0)::int tx
-    from cdrs where ${id} in (${sql.join(keys.map((k) => sql`${k}`), sql`, `)})
-    group by ${id}`);
-  for (const row of r.rows as (Grp & { k: string })[]) {
-    m.set(row.k, { n: Number(row.n), ans: Number(row.ans), suc: Number(row.suc), tn: Number(row.tn), tx: Number(row.tx) });
+  // one array parameter per chunk: large lead lists would otherwise exceed PostgreSQL's 65,535-parameter limit
+  for (let i = 0; i < keys.length; i += GROUP_CHUNK) {
+    const chunk = keys.slice(i, i + GROUP_CHUNK);
+    const r = await db.execute(sql`
+      select ${id}::text k, count(*)::int n, coalesce(sum(answered::int),0)::int ans, coalesce(sum(success::int),0)::int suc,
+        count(transferred)::int tn, coalesce(sum(transferred::int),0)::int tx
+      from cdrs where ${id} = any(${sql.param(chunk)}::text[]) and not quarantined
+      group by ${id}`);
+    for (const row of r.rows as (Grp & { k: string })[]) {
+      m.set(row.k, { n: Number(row.n), ans: Number(row.ans), suc: Number(row.suc), tn: Number(row.tn), tx: Number(row.tx) });
+    }
   }
   return m;
 }
@@ -53,12 +60,14 @@ export type Prediction = {
   number_type: string | null;
   account: string | null;
   level_used: Level | "global";
+  /** suppression lists (DNC, litigator, ...) the number is on; it must not be dialed */
+  suppressed: string[] | null;
 };
 
 const r4 = (x: number) => Math.round(x * 10000) / 10000;
 
 export async function predictRecords(rows: RawRecord[]) {
-  const { records, stats } = scrubRecords(rows, { source: "predict" });
+  const { records, stats } = scrubRecords(rows, { source: "predict", statusMap: await getStatusMap() });
   return predictScrubbed(records, stats);
 }
 
@@ -71,6 +80,8 @@ export async function predictScrubbed(records: ScrubbedCdr[], scrubStats?: unkno
     loadGroups("area_code", uniq(records.map((r) => r.areaCode))),
     loadGroups("dst_number", uniq(records.map((r) => r.dstNumber))),
   ]);
+
+  const suppressedBy = await checkNumbers(records.map((r) => r.dstNumber ?? "").filter(Boolean));
 
   const gAns = glob.n ? glob.ans / glob.n : 0.5;
   const gSuc = glob.n ? glob.suc / glob.n : 0.4;
@@ -94,7 +105,8 @@ export async function predictScrubbed(records: ScrubbedCdr[], scrubStats?: unkno
     };
     let pAns = walk("ans", gAns);
     let pSuc = walk("suc", gSuc);
-    const submittable = !!r.valid && !!r.dstNumber;
+    const suppressed = r.dstNumber ? (suppressedBy.get(r.dstNumber) ?? null) : null;
+    const submittable = !!r.valid && !!r.dstNumber && !suppressed;
     if (!submittable) {
       pSuc = 0;
       pAns = pAns * 0; // an invalid number can't be dialed -> no answer
@@ -124,6 +136,7 @@ export async function predictScrubbed(records: ScrubbedCdr[], scrubStats?: unkno
       number_type: r.numberType ?? null,
       account: r.account ?? null,
       level_used: level,
+      suppressed,
     };
   });
 
@@ -143,6 +156,7 @@ export async function predictScrubbed(records: ScrubbedCdr[], scrubStats?: unkno
     predicted_transfer_rate: txCount === null ? null : n ? r4(txCount / n) : null,
     transfer_reason: reason,
     api_submittable_count: submittableN,
+    suppressed_count: preds.filter((p) => p.suppressed).length,
     api_submittable_rate: n ? r4(submittableN / n) : null,
     mean_confidence: n ? r4(sum((p) => p.confidence) / n) : null,
     history_size: glob.n,

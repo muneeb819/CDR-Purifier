@@ -15,6 +15,8 @@ export type QualityInput = {
   disposition: string | null;
   stateCode: string | null;
   numberType: string | null;
+  /** disposition is a known dialer status that already explains answered/duration */
+  statusKnown?: boolean;
 };
 
 export type Quality = { quality: number; flags: string[]; quarantined: boolean };
@@ -59,11 +61,11 @@ export function scoreCdr(i: QualityInput): Quality {
 
   if (i.answered && i.duration === 0) hit("answered_zero_duration", 35);
   if (i.duration > 43200) hit("duration_anomaly", 25);
-  if (!i.answered && i.duration > 3600) hit("noanswer_long_duration", 10);
+  if (!i.answered && i.duration > 3600 && !i.statusKnown) hit("noanswer_long_duration", 10);
 
   const disp = (i.disposition ?? "").toUpperCase();
   if (i.answered && /(NO ANSWER|BUSY|FAILED|CONGESTION|CANCEL)/.test(disp)) hit("disposition_conflict", 30);
-  if (!i.answered && i.duration >= 60) hit("noanswer_with_duration", 20);
+  if (!i.answered && i.duration >= 60 && !i.statusKnown) hit("noanswer_with_duration", 20);
 
   if (!i.srcNumber) hit("missing_src", 10);
 

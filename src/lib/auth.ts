@@ -38,7 +38,7 @@ export function requiredPermission(method: string, pathname: string): Permission
   if (pathname.startsWith("/api/predict") && m === "POST") return "ingest";
   if (pathname === "/api/sample" || pathname === "/api/reports/run") return "operate";
   if (pathname.startsWith("/api/lists/")) return m === "GET" ? "read" : "operate";
-  if (pathname.startsWith("/api/suppression")) return m === "GET" ? "read" : "operate";
+  if (pathname.startsWith("/api/suppression")) return m === "GET" ? "read" : m === "DELETE" ? "admin" : "operate";
   if (m === "GET" || m === "HEAD") return "read";
   return "admin"; // anything unlisted that changes state
 }

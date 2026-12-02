@@ -35,6 +35,12 @@ export const cdrs = pgTable(
     numberType: text("number_type"),
     valid: boolean("valid").notNull().default(false),
     account: text("account"),
+    campaign: text("campaign"),
+    agent: text("agent"),
+    listId: text("list_id"),
+    leadId: text("lead_id"),
+    statusCategory: text("status_category"),
+    sale: boolean("sale"),
     jurisdiction: text("jurisdiction"),
     srcIp: text("src_ip"),
     source: text("source"),
@@ -67,6 +73,7 @@ export const cdrs = pgTable(
     index("cdrs_area_idx").on(t.areaCode),
     index("cdrs_state_idx").on(t.stateCode),
     index("cdrs_account_idx").on(t.account),
+    index("cdrs_campaign_idx").on(t.campaign),
   ],
 );
 
@@ -144,3 +151,36 @@ export const auditLog = pgTable(
   },
   (t) => [index("audit_at_idx").on(t.at)],
 );
+
+/* ------------------------------------------------------------ compliance */
+
+/** Numbers that must not be dialed. One row per (phone, list). */
+export const suppression = pgTable(
+  "suppression",
+  {
+    phone: text("phone").notNull(),
+    /** internal | federal | state | litigator | <custom> */
+    list: text("list").notNull(),
+    reason: text("reason"),
+    source: text("source"),
+    addedAt: timestamp("added_at", { mode: "date" }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("suppression_phone_list_idx").on(t.phone, t.list), index("suppression_list_idx").on(t.list)],
+);
+
+/** Custom Vicidial status codes (override / extend the built-in table). */
+export const dispositions = pgTable("dispositions", {
+  code: text("code").primaryKey(),
+  category: text("category").notNull(),
+  transfer: boolean("transfer").notNull().default(false),
+  sale: boolean("sale").notNull().default(false),
+  dnc: boolean("dnc").notNull().default(false),
+  label: text("label"),
+});
+
+/** Resume point for pull-based sources (e.g. last call_date read from Vicidial). */
+export const sourceState = pgTable("source_state", {
+  name: text("name").primaryKey(),
+  cursor: jsonb("cursor").$type<Record<string, unknown>>().notNull().default({}),
+  updatedAt: timestamp("updated_at", { mode: "date" }).notNull().defaultNow(),
+});

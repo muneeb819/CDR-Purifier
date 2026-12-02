@@ -8,3 +8,4 @@ data/reports/*
 data/inbox/
 *.log
 coverage/
+*.tsbuildinfo

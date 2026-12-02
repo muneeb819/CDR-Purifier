@@ -32,8 +32,12 @@ export const FIELD_ALIASES: Record<string, string[]> = {
   billed_number: ["billed_number", "billing_number", "bill_number", "billed_to", "account_number", "did"],
   account: [
     "account_id", "account", "customer_id", "customer", "acct", "acct_id", "accountcode", "account_code",
-    "user", "username", "campaign_id", "campaign", "client", "client_id", "user_id",
+    "client", "client_id",
   ],
+  campaign: ["campaign_id", "campaign", "campaign_name", "group_id", "campaign_group"],
+  agent: ["user", "agent", "agent_id", "agent_user", "username", "user_id", "agent_name"],
+  list_id: ["list_id", "list", "lead_list", "list_name"],
+  lead_id: ["lead_id", "vendor_lead_code", "lead"],
   src_ip: [
     "src_ip", "remote_ip", "source_ip", "ip", "ip_address", "client_ip", "caller_ip", "from_ip", "peer_ip",
     "sip_ip",
