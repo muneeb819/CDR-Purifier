@@ -1,0 +1,10 @@
+node_modules/
+.next/
+.env
+.env.local
+next-env.d.ts
+data/reports/*
+!data/reports/.gitkeep
+data/inbox/
+*.log
+coverage/
