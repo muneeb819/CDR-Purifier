@@ -6,6 +6,7 @@ import { Btn, Card, Err, Table, inputCls } from "./ui";
 
 type User = { id: number; email: string; role: string; disabled: boolean; last_login_at: string | null };
 type Key = { id: number; name: string; prefix: string; role: string; revoked: boolean; created_by: string | null; last_used_at: string | null };
+type Disp = { code: string; category: string; transfer: boolean; sale: boolean; dnc: boolean; label: string | null };
 type Ev = { id: number; at: string; actor: string | null; action: string; detail: Record<string, unknown> | null; ip: string | null };
 
 const when = (s: string | null) => (s ? new Date(s).toLocaleString() : "never");
@@ -18,10 +19,13 @@ export default function Access() {
   const [newKey, setNewKey] = useState<string | null>(null);
   const [u, setU] = useState({ email: "", password: "", role: "viewer" });
   const [k, setK] = useState({ name: "", role: "ingest" });
+  const [disps, setDisps] = useState<Disp[]>([]);
+  const [d, setD] = useState({ code: "", category: "human", transfer: false, sale: false, dnc: false, label: "" });
 
   const load = useCallback(async () => {
     try {
-      const [a, b, c] = await Promise.all([api("/admin/users"), api("/admin/keys"), api("/admin/audit?limit=100")]);
+      const [a, b, c, dd] = await Promise.all([api("/admin/users"), api("/admin/keys"), api("/admin/audit?limit=100"), api("/admin/dispositions")]);
+      setDisps(dd.custom);
       setUsers(a.users);
       setKeys(b.keys);
       setEvents(c.events);
@@ -108,6 +112,42 @@ export default function Access() {
                 <Btn kind="danger" onClick={() => confirm(`Revoke key ${r.name}?`) && act(() => api(`/admin/keys/${r.id}`, { method: "DELETE" }))}>Revoke</Btn>
               ),
             },
+          ]}
+        />
+      </Card>
+
+      <Card title="Custom Vicidial statuses">
+        <p className="mb-3 text-xs text-slate-400">
+          Standard Vicidial statuses (SALE, XFER, DNC, NA, B, AA, DROP, ADC, ...) are built in. Add your campaign&apos;s custom statuses here so
+          contacts, transfers and DNC requests are counted correctly. Applies to CDRs ingested from now on.
+        </p>
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <input className={`${inputCls} w-28`} placeholder="code" value={d.code} onChange={(e) => setD({ ...d, code: e.target.value.toUpperCase() })} />
+          <select className={inputCls} value={d.category} onChange={(e) => setD({ ...d, category: e.target.value })}>
+            <option value="human">person reached</option>
+            <option value="machine">answering machine</option>
+            <option value="noanswer">no answer / busy</option>
+            <option value="dropped">dropped (no agent)</option>
+            <option value="bad">bad number</option>
+            <option value="notdialed">not dialed</option>
+          </select>
+          {(["transfer", "sale", "dnc"] as const).map((f) => (
+            <label key={f} className="flex items-center gap-1 text-xs text-slate-300">
+              <input type="checkbox" checked={d[f]} onChange={(e) => setD({ ...d, [f]: e.target.checked })} /> {f === "dnc" ? "DNC" : f}
+            </label>
+          ))}
+          <input className={inputCls} placeholder="label (optional)" value={d.label} onChange={(e) => setD({ ...d, label: e.target.value })} />
+          <Btn onClick={() => act(async () => { await api("/admin/dispositions", { method: "PUT", body: JSON.stringify(d) }); setD({ code: "", category: "human", transfer: false, sale: false, dnc: false, label: "" }); })}>Save status</Btn>
+        </div>
+        <Table<Disp>
+          rows={disps}
+          empty="No custom statuses"
+          cols={[
+            { key: "code", label: "Code", align: "left" },
+            { key: "category", label: "Category", align: "left" },
+            { key: "flags", label: "Counts as", align: "left", render: (r) => [r.transfer && "transfer", r.sale && "sale", r.dnc && "DNC"].filter(Boolean).join(", ") || "—" },
+            { key: "label", label: "Label", align: "left" },
+            { key: "x", label: "", render: (r) => <Btn kind="ghost" onClick={() => act(() => api("/admin/dispositions", { method: "PUT", body: JSON.stringify({ code: r.code, delete: true }) }))}>Remove</Btn> },
           ]}
         />
       </Card>

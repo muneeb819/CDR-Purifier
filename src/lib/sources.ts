@@ -8,6 +8,7 @@ import { sources as sourcesTable } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { ingestRecords, ingestText } from "./pipeline";
 import { parseText, type RawRecord } from "./scrub";
+import { loadCursors, parseTables, pullBatch, saveCursors, startCursor, type TableCursors } from "./vicidial-source";
 import { assertPortAllowed, assertUrlAllowed, redactConfig, resolveInbox, senderAllowed } from "./source-guard";
 
 type Config = Record<string, unknown>;
@@ -59,6 +60,14 @@ export const SOURCE_KINDS: Record<string, { description: string; config: Record<
   rest: { description: "Poll an HTTP(S) REST API on an interval (JSON/JSONL/CSV)", config: { url: "https://...", interval: "10", headers: "{}", token: "" }, live: true },
   webaddress: { description: "Alias of rest — poll any web address", config: { url: "https://...", interval: "10" }, live: true },
   sse: { description: "Subscribe to a Server-Sent Events stream URL", config: { url: "https://.../events", headers: "{}" }, live: true },
+  vicidial: {
+    description: "Read-only pull from the Vicidial MySQL database (vicidial_log / vicidial_closer_log), resumes where it left off",
+    config: {
+      host: "10.0.0.5", port: "3306", user: "cdr_reader", password: "(or set CDR_VICIDIAL_DB_PASSWORD)", database: "asterisk",
+      tables: "outbound,inbound", interval: "30", start_from: "YYYY-MM-DD (default: last 24h)",
+    },
+    live: true,
+  },
   dialer: { description: "Poll a dialer CDR URL (Vicidial/Asterisk HTTP); token + field tolerant", config: { url: "http://dialer/cdr", interval: "5", token: "..." }, live: true },
   dialer_url: { description: "Alias of dialer", config: { url: "http://dialer/cdr", interval: "5", token: "..." }, live: true },
   tcp: { description: "Listen on IP:port for raw records, one JSON/CSV per line", config: { port: "5060", host: "0.0.0.0" }, live: true },
@@ -287,6 +296,58 @@ const runners: Record<string, (ctx: Ctx) => Stopper> = {
     };
   },
 
+  vicidial(ctx) {
+    let stopped = false;
+    let busy = false;
+    const c = ctx.config;
+    const tables = parseTables(c.tables);
+    const batch = num(c.batch, 5000);
+    let poolP: Promise<import("mysql2/promise").Pool> | null = null;
+    const pool = () =>
+      (poolP ??= import("mysql2/promise").then((m) =>
+        m.createPool({
+          host: String(c.host ?? ""),
+          port: num(c.port, 3306),
+          user: String(c.user ?? ""),
+          password: String(c.password || process.env.CDR_VICIDIAL_DB_PASSWORD || ""),
+          database: String(c.database ?? "asterisk"),
+          dateStrings: true,
+          connectionLimit: 2,
+          connectTimeout: 10000,
+        }),
+      ));
+    const tick = async () => {
+      if (busy || stopped) return;
+      busy = true;
+      try {
+        await assertUrlAllowed(`mysql://${c.host}:${num(c.port, 3306)}`, ["mysql:"]);
+        const p = await pool();
+        const query = async (q: string, params: unknown[]) => (await p.query(q, params))[0] as Record<string, unknown>[];
+        const cursors: TableCursors = await loadCursors(ctx.name);
+        for (const t of tables) {
+          // drain in batches, saving the cursor after each one so a restart never re-reads or skips
+          for (let i = 0; i < 20 && !stopped; i++) {
+            const { records, next, full } = await pullBatch(query, t, cursors[t] ?? startCursor(c), batch);
+            if (records.length) await ctx.push(records);
+            cursors[t] = next;
+            await saveCursors(ctx.name, cursors);
+            if (!full) break;
+          }
+        }
+      } catch (e) {
+        if (!stopped) ctx.fail(e);
+      }
+      busy = false;
+    };
+    const h = setInterval(tick, num(c.interval, 30) * 1000);
+    void tick();
+    return () => {
+      stopped = true;
+      clearInterval(h);
+      void poolP?.then((p) => p.end()).catch(() => {});
+    };
+  },
+
   tcp(ctx) {
     const port = num(ctx.config.port, 5060);
     const host = String(ctx.config.host ?? "0.0.0.0");
@@ -353,6 +414,10 @@ export async function validateSource(name: string, kind: string, config: Config)
   if (!/^[\w.-]{1,64}$/.test(name)) throw new Error("source name: 1-64 letters, digits, dot, dash or underscore");
   if (URL_KINDS[kind]) await assertUrlAllowed(String(config.url ?? ""), URL_KINDS[kind]);
   if (kind === "folder") resolveInbox(config.path);
+  if (kind === "vicidial") {
+    if (!config.host || !config.user) throw new Error("vicidial source needs host and user");
+    await assertUrlAllowed(`mysql://${config.host}:${num(config.port, 3306)}`, ["mysql:"]);
+  }
   if (kind === "tcp" || kind === "ip") assertPortAllowed(num(config.port, 5060));
   if (kind === "udp") assertPortAllowed(num(config.port, 514));
 }

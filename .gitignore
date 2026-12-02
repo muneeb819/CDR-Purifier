@@ -9,3 +9,4 @@ data/inbox/
 *.log
 coverage/
 *.tsbuildinfo
+data/lists/

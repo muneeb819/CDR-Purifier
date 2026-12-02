@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/client";
 import Access from "./Access";
+import Compliance from "./Compliance";
 import Health from "./Health";
 import Ingest from "./Ingest";
 import Overview from "./Overview";
@@ -18,6 +19,7 @@ const TABS = [
   ["ingest", "Scrub & Ingest", Ingest, "operator"],
   ["sources", "Sources", Sources, "viewer"],
   ["predict", "Predict", Predict, "operator"],
+  ["compliance", "Lists & DNC", Compliance, "operator"],
   ["reports", "Reports", Reports, "viewer"],
   ["access", "Access", Access, "admin"],
 ] as const;
