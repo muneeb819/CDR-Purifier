@@ -1,4 +1,5 @@
-import { fail, json } from "@/lib/http";
+import { HttpError, fail, json } from "@/lib/http";
+import { MAX_UPLOAD_BYTES, MAX_UPLOAD_MB, tooLarge } from "@/lib/limits";
 import { ingestRecords } from "@/lib/pipeline";
 import { parseText, scrubRecords } from "@/lib/scrub";
 
@@ -7,9 +8,11 @@ export const dynamic = "force-dynamic";
 export async function POST(req: Request) {
   try {
     const url = new URL(req.url);
+    if (tooLarge(req)) throw new HttpError(413, `upload over ${MAX_UPLOAD_MB} MB limit`);
     const form = await req.formData();
     const file = form.get("file");
     if (!(file instanceof File)) return fail("multipart field 'file' is required");
+    if (file.size > MAX_UPLOAD_BYTES) throw new HttpError(413, `upload over ${MAX_UPLOAD_MB} MB limit`);
     const rows = parseText(await file.text());
     const persist = (form.get("persist") ?? url.searchParams.get("persist") ?? "true") !== "false";
     const dropInvalid = (form.get("drop_invalid") ?? url.searchParams.get("drop_invalid")) === "true";

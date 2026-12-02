@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "CDR Tool",
+  title: "CDR Purefier",
   description: "CDR scrubbing, real-time & historical performance tracking, reports and pre-submission prediction.",
 };
 

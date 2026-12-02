@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { api, money, num, pct, secs, withKey } from "@/lib/client";
+import { api, money, num, pct, secs } from "@/lib/client";
 import { Btn, Card, Chart, Err, Stat, Table, inputCls } from "./ui";
 
 
@@ -64,7 +64,7 @@ export default function Overview() {
   const s = data?.summary;
   const series = (data?.timeseries?.[bucket] ?? []) as any[];
   const rows = (data?.breakdowns?.[dim] ?? []) as any[];
-  const exportUrl = withKey(`/api/export/scrubbed.csv?filters=${encodeURIComponent(JSON.stringify(filters()))}`);
+  const exportUrl = (`/api/export/scrubbed.csv?filters=${encodeURIComponent(JSON.stringify(filters()))}`);
 
   return (
     <div className="space-y-4">
