@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/client";
 import { Btn, Card, Err, inputCls } from "./ui";
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
 
 export default function Sources() {
   const [kinds, setKinds] = useState<Record<string, any>>({});

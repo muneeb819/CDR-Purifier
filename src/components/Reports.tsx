@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState } from "react";
 import { api, withKey } from "@/lib/client";
 import { Btn, Card, Err, Table, inputCls } from "./ui";
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
 
 export default function Reports() {
   const [list, setList] = useState<any[]>([]);

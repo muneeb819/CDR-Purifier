@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from "react";
 import { api, num, pct, withKey } from "@/lib/client";
 import { Card, Stat, Table } from "./ui";
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
 
 export default function Realtime() {
   const [events, setEvents] = useState<any[]>([]);

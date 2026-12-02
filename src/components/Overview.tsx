@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState } from "react";
 import { api, money, num, pct, secs, withKey } from "@/lib/client";
 import { Btn, Card, Chart, Err, Stat, Table, inputCls } from "./ui";
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
 
 const DIMS = [
   "state", "state_code", "area_code", "src_state", "account", "jurisdiction", "number_type", "dst_number",

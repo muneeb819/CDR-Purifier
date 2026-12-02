@@ -15,7 +15,7 @@ export function withKey(url: string): string {
   return url + (url.includes("?") ? "&" : "?") + "api_key=" + encodeURIComponent(k);
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+ 
 export async function api<T = any>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   const k = getApiKey();

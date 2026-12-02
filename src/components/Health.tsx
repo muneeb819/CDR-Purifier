@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState } from "react";
 import { api, num, pct } from "@/lib/client";
 import { Btn, Card, Err, Stat, Table, inputCls } from "./ui";
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
 
 const p1 = (v: any) => (v === null || v === undefined ? "—" : `${(v * 100).toFixed(1)}%`);
 const s1 = (v: any, unit = "s") => (v === null || v === undefined ? "—" : `${Number(v).toFixed(1)}${unit}`);

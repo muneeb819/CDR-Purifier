@@ -4,7 +4,6 @@ import { useRef, useState } from "react";
 import { api, getApiKey } from "@/lib/client";
 import { Btn, Card, Err, Stat, Table, inputCls } from "./ui";
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
 
 export default function Ingest() {
   const [text, setText] = useState("");
