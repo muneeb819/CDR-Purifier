@@ -5,5 +5,5 @@ echo "Reminder: take an RDS snapshot first if this update includes database chan
 git fetch origin main
 git diff --stat HEAD origin/main -- drizzle/ || true
 git merge --ff-only origin/main
-docker compose up -d --build app
-docker compose ps
+sudo docker compose up -d --build app
+sudo docker compose ps

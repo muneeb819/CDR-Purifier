@@ -46,24 +46,51 @@ Lightsail also works for the app server, but RDS then needs VPC peering; EC2 + R
 
 ## 3. Install
 
-SSH (or SSM) into the instance and run:
+Merge PR #1 into `main` first; the server deploys `main`.
+
+SSH (or SSM) into the instance. The repository is private, so give the server a read-only deploy key:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/muneeb819/CDR-Purifier/main/deploy/aws/bootstrap.sh -o bootstrap.sh   # private repo: copy the file instead
-sudo bash bootstrap.sh
+sudo dnf install -y git || sudo apt-get install -y git
+ssh-keygen -t ed25519 -N "" -f ~/.ssh/cdr_deploy -C "cdr-server"
+cat ~/.ssh/cdr_deploy.pub
 ```
 
-`bootstrap.sh` installs Docker + Compose and creates `/opt/cdr`. Then:
+On GitHub: repository → Settings → Deploy keys → Add deploy key → paste the key, leave "Allow write access" off. Then:
 
 ```bash
-cd /opt/cdr
-git clone <repo url> app          # use a read-only deploy key for the private repo
-cd app
+sudo mkdir -p /opt/cdr && sudo chown "$USER" /opt/cdr
+GIT_SSH_COMMAND="ssh -i ~/.ssh/cdr_deploy -o StrictHostKeyChecking=accept-new" \
+  git clone git@github.com:muneeb819/CDR-Purifier.git /opt/cdr/app
+git -C /opt/cdr/app config core.sshCommand "ssh -i ~/.ssh/cdr_deploy"
+sudo bash /opt/cdr/app/deploy/aws/bootstrap.sh     # installs Docker + Compose
+cd /opt/cdr/app
 cp deploy/aws/env.production.example .env
 nano .env                         # fill in DATABASE_URL, ADMIN_*, DOMAIN, allow-lists
 sudo docker compose up -d --build
 sudo docker compose logs -f app   # wait for "Ready", then open https://<your domain>
 ```
+
+`DOMAIN` must already point at the Elastic IP so Caddy can get the HTTPS certificate. No domain yet? Use
+`DOMAIN=<elastic-ip-with-dashes>.sslip.io` (e.g. `3-91-10-20.sslip.io`): a free hostname that resolves to your IP
+and still gets a real certificate.
+
+Quick checks after the first start:
+
+```bash
+curl -s https://<domain>/api/health          # {"ok":true}
+sudo docker compose ps                        # app "healthy", caddy "running"
+sudo docker compose logs app | grep -E "migrations applied|created first admin"
+```
+
+Troubleshooting:
+
+| Symptom | Fix |
+| --- | --- |
+| `{"ok":false}` / app restarting | `DATABASE_URL` wrong, or `cdr-db` security group does not allow 5432 from `cdr-app` |
+| Browser certificate error | DNS not pointing at the Elastic IP yet, or ports 80/443 closed; check `docker compose logs caddy` |
+| Can't sign in | Admin is only created when the users table is empty; check `ADMIN_EMAIL`/`ADMIN_PASSWORD` (12+ chars) and the app log |
+| Vicidial source error "private address" | Add the Vicidial IP to `CDR_SOURCE_ALLOW_HOSTS`, then `docker compose up -d` |
 
 Sign in with `ADMIN_EMAIL` / `ADMIN_PASSWORD`, change the password, then remove `ADMIN_PASSWORD` from `.env`.
 
