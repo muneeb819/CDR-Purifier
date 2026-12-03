@@ -1,7 +1,7 @@
 /*
  * CDR Tool — browser-tab source.
  * Paste into a browser console / userscript on the page that shows your CDRs.
- * Set ENDPOINT (and API_KEY if CDR_API_KEY is configured), then call
+ * Set ENDPOINT and API_KEY (create an "ingest" key under Access; add this page origin to CDR_CORS_ORIGINS), then call
  *   cdrPush([{ date: "...", duration: 12, dst: "2125551212" }, ...])
  * or start scraping a table with cdrScrapeTable("table#cdrs").
  */

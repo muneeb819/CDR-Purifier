@@ -1,10 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { api, withKey } from "@/lib/client";
+import { api } from "@/lib/client";
 import { Btn, Card, Err, Table, inputCls } from "./ui";
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
 
 export default function Reports() {
   const [list, setList] = useState<any[]>([]);
@@ -63,7 +62,7 @@ export default function Reports() {
           rows={list}
           empty="No reports yet"
           cols={[
-            { key: "file", label: "File", render: (r: any) => <a className="text-cyan-400 hover:underline" target="_blank" href={withKey(`/api/reports/download/${r.file}`)}>{r.file}</a> },
+            { key: "file", label: "File", render: (r: any) => <a className="text-cyan-400 hover:underline" target="_blank" href={(`/api/reports/download/${r.file}`)}>{r.file}</a> },
             { key: "bytes", label: "Size", render: (r: any) => `${(r.bytes / 1024).toFixed(1)} KB` },
             { key: "created_at", label: "Created", render: (r: any) => new Date(r.created_at).toLocaleString() },
           ]}

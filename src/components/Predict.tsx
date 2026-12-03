@@ -5,7 +5,6 @@ import { api } from "@/lib/client";
 import { Btn, Card, Err, Stat, Table, inputCls } from "./ui";
 import Papa from "papaparse";
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
 
 const p = (v: any) => (v === null || v === undefined ? "n/a" : `${(v * 100).toFixed(1)}%`);
 

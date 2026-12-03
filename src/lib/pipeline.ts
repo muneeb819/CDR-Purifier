@@ -3,12 +3,16 @@ import { cdrs } from "@/db/schema";
 import { inArray } from "drizzle-orm";
 import { broadcast } from "./bus";
 import { scrubRecords, parseText, type RawRecord, type ScrubStats } from "./scrub";
+import { getStatusMap } from "./status-store";
+import { lookupStatus } from "./vicidial";
+import { addToList } from "./suppression";
 
 export type IngestResult = {
   stats: ScrubStats;
   inserted: number;
   duplicates_in_db: number;
   persisted: boolean;
+  dnc_added: number;
   /** Every input row is accounted for exactly once. */
   reconciliation: Record<string, number | boolean>;
 };
@@ -29,8 +33,10 @@ export async function ingestRecords(
   rows: RawRecord[],
   opts: { source?: string; persist?: boolean; dropInvalid?: boolean } = {},
 ): Promise<IngestResult> {
-  const { records, stats } = scrubRecords(rows, { source: opts.source, dropInvalid: opts.dropInvalid });
+  const statusMap = await getStatusMap();
+  const { records, stats } = scrubRecords(rows, { source: opts.source, dropInvalid: opts.dropInvalid, statusMap });
   const persist = opts.persist !== false;
+  let dncAdded = 0;
   let inserted = 0;
   let duplicatesInDb = 0;
   if (persist && records.length) {
@@ -49,6 +55,11 @@ export async function ingestRecords(
       }
     }
   }
+  if (persist) {
+    // A "do not call" disposition puts the number on the internal DNC list.
+    const dnc = records.filter((r) => r.dstNumber && lookupStatus(statusMap, r.disposition ?? null)?.dnc).map((r) => r.dstNumber!);
+    if (dnc.length) dncAdded = await addToList("internal", [...new Set(dnc)], "dnc disposition", opts.source ?? null);
+  }
   const reconciliation = {
     input: stats.received,
     unmapped: stats.scrubbed_out,
@@ -66,6 +77,7 @@ export async function ingestRecords(
     inserted,
     duplicates_in_db: duplicatesInDb,
     persisted: persist,
+    dnc_added: dncAdded,
     reconciliation,
   };
 }

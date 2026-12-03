@@ -1,18 +1,21 @@
 {
-  "name": "nextjs-postgresql-template",
+  "name": "cdr-purefier",
   "private": true,
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "node scripts/migrate.mjs"
   },
   "dependencies": {
-    "@types/papaparse": "^5.5.2",
     "dotenv": "17.3.1",
     "drizzle-orm": "0.45.2",
     "libphonenumber-js": "^1.13.17",
+    "mysql2": "^3.11.5",
     "next": "16.4.6",
     "papaparse": "^5.7.1",
     "pg": "8.20.0",
@@ -22,6 +25,7 @@
   "devDependencies": {
     "@tailwindcss/postcss": "4.1.17",
     "@types/node": "22.19.15",
+    "@types/papaparse": "^5.5.2",
     "@types/pg": "8.18.0",
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",
@@ -30,6 +34,11 @@
     "eslint-config-next": "16.4.6",
     "postcss": "8.5.23",
     "tailwindcss": "4.1.17",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "vitest": "^3.2.4"
+  },
+  "version": "0.1.0",
+  "engines": {
+    "node": ">=22"
   }
 }

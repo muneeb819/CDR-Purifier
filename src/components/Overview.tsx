@@ -1,10 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { api, money, num, pct, secs, withKey } from "@/lib/client";
+import { api, money, num, pct, secs } from "@/lib/client";
 import { Btn, Card, Chart, Err, Stat, Table, inputCls } from "./ui";
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
 
 const DIMS = [
   "state", "state_code", "area_code", "src_state", "account", "jurisdiction", "number_type", "dst_number",
@@ -14,7 +13,7 @@ const DIMS = [
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 export default function Overview() {
-  const [pastDays, setPastDays] = useState("");
+  const [pastDays, setPastDays] = useState("7");
   const [stateCode, setStateCode] = useState("");
   const [account, setAccount] = useState("");
   const [answered, setAnswered] = useState("");
@@ -43,14 +42,23 @@ export default function Overview() {
     return f;
   }, [pastDays, stateCode, account, answered, minDur, dayFrom, dayTo, includeQuarantined, minQuality]);
 
+  // Only what's on screen: summary + the selected breakdown + the selected time bucket
+  // (the full /stats/all bundle runs ~35 scans and is reserved for reports).
   const load = useCallback(async () => {
     try {
       setErr(null);
-      setData(await api(`/stats/all?filters=${encodeURIComponent(JSON.stringify(filters()))}`));
+      const q = `filters=${encodeURIComponent(JSON.stringify(filters()))}`;
+      const limits: Record<string, number> = { day: 400, hour: 336, minute: 240, weekday: 7 };
+      const [summary, br, ts] = await Promise.all([
+        api(`/stats?${q}`),
+        api(`/stats/breakdown/${encodeURIComponent(dim)}?limit=50&${q}`),
+        api(`/stats/timeseries?bucket=${bucket}&limit=${limits[bucket]}&${q}`),
+      ]);
+      setData({ summary, breakdowns: { [dim]: br.rows }, timeseries: { [bucket]: ts.rows } });
     } catch (e) {
       setErr((e as Error).message);
     }
-  }, [filters]);
+  }, [filters, dim, bucket]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -65,7 +73,7 @@ export default function Overview() {
   const s = data?.summary;
   const series = (data?.timeseries?.[bucket] ?? []) as any[];
   const rows = (data?.breakdowns?.[dim] ?? []) as any[];
-  const exportUrl = withKey(`/api/export/scrubbed.csv?filters=${encodeURIComponent(JSON.stringify(filters()))}`);
+  const exportUrl = (`/api/export/scrubbed.csv?filters=${encodeURIComponent(JSON.stringify(filters()))}`);
 
   return (
     <div className="space-y-4">

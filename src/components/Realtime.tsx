@@ -1,10 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { api, num, pct, withKey } from "@/lib/client";
+import { api, num, pct } from "@/lib/client";
 import { Card, Stat, Table } from "./ui";
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
 
 export default function Realtime() {
   const [events, setEvents] = useState<any[]>([]);
@@ -16,7 +15,7 @@ export default function Realtime() {
   useEffect(() => {
     let alive = true;
     api("/realtime/recent?n=30").then((r) => alive && setEvents(r.records ?? [])).catch(() => {});
-    const es = new EventSource(withKey("/api/realtime/stream"));
+    const es = new EventSource(("/api/realtime/stream"));
     es.onopen = () => setConnected(true);
     es.onerror = () => setConnected(false);
     es.onmessage = (m) => {

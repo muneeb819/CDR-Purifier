@@ -1,100 +1,98 @@
-# CDR Tool
+# CDR Purifier
 
-**Scrub · track real-time & historical performance · report · predict answer / success / transfer before API submission.**
+Scrub call detail records, track real-time and historical dialer performance, keep DNC and litigator numbers
+out of your lists, and predict answer / contact / transfer rates **before** a list goes to Vicidial.
 
-A self-contained CDR operations console: flexible field mapping for many CDR dialects, phone-number scrubbing to
-10-digit NANP with validation + state/area/type enrichment, de-duplication, quality scoring with quarantine,
-real-time and historical analytics, carrier-grade health alerts (ASR/ACD/NER/PDD/FAS/MOS), reports in four
-formats, and hierarchical empirical-Bayes prediction *before* you submit a batch to your API user / dialer.
+Built for Vicidial contact centers; any CSV / JSON CDR dialect also works.
 
-No cloud, no external services. Everything runs in this repo.
-
-## Stack
-
-- **Next.js 16** (App Router) — UI, HTTP API, SSE stream, source runners
-- **PostgreSQL + Drizzle ORM** — CDR store (schema: `src/db/schema.ts`)
-- **libphonenumber-js** — NANP validation / line type
-- **PapaParse** — CSV / TSV dialect parsing
-- **Tailwind CSS 4** — UI
-
-> Ported from the original FastAPI + SQLite design: route handlers cannot accept raw TCP-style upgrades, so the
-> inbound **WebSocket server (`/ws`)** is replaced by the outbound `websocket` source, `tcp`/`udp` listeners and
-> the always-on webhook (`POST /api/ingest/webhook`).
-
-## Quick start
-
-```bash
-# 1. database (local postgres)
-psql -U postgres -c "CREATE DATABASE app_db;"
-cp .env.example .env          # set DATABASE_URL (and optionally CDR_API_KEY)
-
-# 2. schema
-npx drizzle-kit push
-
-# 3. install + run
-npm install
-npm run dev                    # http://localhost:3000
-# or production:
-npm run build && npm run start
-```
-
-Open **http://localhost:3000** → *Scrub & Ingest* → **Load 1,500 sample CDRs** to see everything populated.
-API documentation-ish listing is in the UI; endpoints live under `/api/...`.
-
-## Features
+## What it does
 
 | Area | Details |
-|---|---|
-| **Scrubbing** | `src/lib/fields.ts` alias table (Vicidial/Asterisk/VoIP CSV, JSON, JSONL), 10-digit NANP normalisation, `libphonenumber-js` validation, area code → **state/state_code**, number type, dedupe by `callid` else row hash, every original field kept in `raw` |
-| **Quality** | Row score 0–100 + 13 flags (`non_nanp_plan`, `service_code`, `premium_rate`, `test_number`, `answered_zero_duration`, `repeat_dial`, …); low-quality rows are **quarantined** — stored, exportable, excluded from stats by default |
-| **Reconciliation** | Every input row accounted for once: unmapped / invalid / in-batch dup / kept / already stored / inserted |
-| **Real-time** | Sources: folder, rest/webaddress, dialer, sse, websocket (out), tcp/ip, udp, browser tab. SSE out on `/api/realtime/stream`, recent/feed/stats/rate endpoints |
-| **Analytics** | Summary KPIs (ASR, call success, transfer, ACD, NER, short-call share, PDD p50/p90, cost + duration percentiles, calls/sec), 20+ breakdowns, day/hour/minute/weekday series, `past-days` windows, JSON filters |
-| **Health** | Two-tier warning/critical thresholds, sample floor, **period-over-period baseline**, FAS (false answer supervision) detection, duration/PDD/outcome/SIP-code buckets — `GET /api/insights` |
-| **Prediction** | `POST /api/predict/before-submit` — hierarchical empirical-Bayes `number → area → state → account → global`, α=5, pre-call features only, `confidence` + history depth, `p_transfer` returns `null` with a reason until transfer-labelled CDRs exist |
-| **Reports** | HTML + Markdown + CSV + JSON in `data/reports`, plus `GET /api/export/scrubbed.csv?dialect=generic\|asterisk\|vicidial` |
+| --- | --- |
+| **CDR scrubbing** | Field alias table for Vicidial, Asterisk and generic CSV/JSON/JSONL; numbers normalised to 10-digit NANP with state, area code and line type; de-duplication by call id or row hash; quality score with quarantine; every original field kept |
+| **Vicidial** | Built-in status table (SALE, XFER, DNC, NA, B, A/AA/AM/AL, DROP, ADC, ...) plus your custom statuses; campaign, agent, list and lead tracked separately; read-only pull straight from `vicidial_log` / `vicidial_closer_log` |
+| **Compliance** | Suppression lists: internal DNC (DNC dispositions are added automatically), federal and state DNC files, litigator lists, custom lists |
+| **Lead-list scrub** | Upload a lead file → invalid, duplicate, suppressed, test/N11/premium and low-scoring leads removed → Vicidial-ready `kept.csv` plus `removed.csv` with a reason per lead |
+| **Prediction** | Hierarchical empirical-Bayes `number → area → state → campaign → global`: p(answer), p(contact), p(transfer) with confidence; suppressed numbers are never submittable |
+| **Analytics** | ASR, contact, transfer, ACD, NER, PDD, cost and duration percentiles; 25+ breakdowns incl. campaign / agent / list; day / hour / minute series; health alerts with baselines |
+| **Real-time** | Sources: Vicidial MySQL, folder, REST / dialer URL, SSE, WebSocket, TCP, UDP, webhook; live SSE feed |
+| **Reports** | HTML, Markdown, CSV and JSON |
+| **Access** | Sign-in with viewer / operator / admin roles, hashed API keys for integrations, audit log |
+
+## Run locally
+
+```bash
+cp .env.example .env              # set DATABASE_URL, ADMIN_EMAIL, ADMIN_PASSWORD
+npm install
+npm run db:migrate
+npm run dev                       # http://localhost:3000, sign in with ADMIN_EMAIL / ADMIN_PASSWORD
+```
+
+Or with Docker and a bundled database:
+
+```bash
+cp .env.example .env              # DATABASE_URL=postgresql://cdr:change-me@db:5432/cdr, DOMAIN=localhost
+docker compose --profile localdb up -d --build
+```
+
+## Deploy
+
+Production runs as one Docker container behind Caddy (automatic HTTPS) with PostgreSQL 16.
+AWS (EC2 + RDS) step by step: [`deploy/aws/README.md`](deploy/aws/README.md).
+
+## Roles
+
+| Role | Can |
+| --- | --- |
+| `viewer` | See dashboards, reports, sources, suppression counts |
+| `operator` | + ingest CDRs, predict, scrub lead lists, add numbers to suppression lists, run reports |
+| `admin` | + users, API keys, sources, custom statuses, delete data or suppression lists, audit log |
+| API key `ingest` | Push CDRs and request predictions only |
+
+API clients send `X-API-Key: <key>`. Create keys under **Access**; each key is shown once.
 
 ## Key endpoints
 
 ```
-POST /api/scrub                     scrub only (persist=false)
-POST /api/ingest/records|webhook|text   push CDRs
-POST /api/ingest/file               multipart CSV/JSON/JSONL
-GET  /api/stats | /stats/all | /stats/breakdown/{dim} | /stats/timeseries | /stats/past-days
-GET  /api/insights                  health, alerts, baseline, buckets
-GET  /api/realtime/stream            SSE live feed
-GET  /api/sources · POST /api/sources/{name}/start|stop
-POST /api/reports/run · GET /api/reports · GET /api/reports/download/{file}
-POST /api/predict/before-submit · GET /api/predict/model
-GET  /api/export/scrubbed.csv?dialect=asterisk
+POST /api/ingest/webhook | records | text | file       push CDRs (ingest)
+POST /api/predict/before-submit                         score numbers before dialing (ingest)
+POST /api/lists/scrub                                   lead file → kept/removed CSVs (operator)
+GET  /api/suppression[?phone=]  · POST /api/suppression  DNC / litigator lists (operator)
+GET  /api/stats | /stats/all | /stats/breakdown/{dim} | /stats/timeseries | /insights
+GET  /api/realtime/stream                               live SSE feed
+GET  /api/sources · POST /api/sources/{name}/start|stop  (admin)
+POST /api/reports/run · GET /api/reports/download/{file}
+GET  /api/health                                        public liveness + DB check
 ```
 
-**Auth:** set `CDR_API_KEY`, then send `X-API-Key` (or `?api_key=` for SSE).
-**Filters:** `?filters={"state":"Texas","day_from":"2026-01-01","answered":true,"min_quality":70}`.
+Filters: `?filters={"campaign":"CAMP1","day_from":"2026-01-01","answered":true,"min_quality":70}`.
 
-## Environment
+## Configuration
 
-See `.env.example`: `DATABASE_URL`, `CDR_API_KEY`, `CDR_ALLOW_IPS`, `CDR_TZ_OFFSET_MINUTES`
-(naive timestamps → UTC shift), `CDR_REPORT_DIR`, `CDR_SOURCE_FOLDER/REST_URL/WS_URL/SSE_URL/TCP_PORT/UDP_PORT/DIALER_URL`.
+All settings are environment variables; see [`.env.example`](.env.example). The important ones:
 
-## Layout
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | PostgreSQL connection |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | First admin, created on first start when no users exist |
+| `CDR_SOURCE_ALLOW_HOSTS` | Hosts/IPs/CIDRs sources may connect to (private addresses must be listed) |
+| `CDR_VICIDIAL_DB_PASSWORD` | Password for the Vicidial read-only MySQL user |
+| `CDR_TZ_OFFSET_MINUTES` | UTC offset of naive timestamps (Vicidial server time), e.g. `-300` for US Eastern |
+| `CDR_INBOX_ROOT`, `CDR_LISTEN_PORTS`, `CDR_ALLOW_IPS` | Limits for folder and tcp/udp sources |
+| `CDR_MAX_UPLOAD_MB` | Upload size cap (default 50) |
 
+## Development
+
+```bash
+npm run lint && npm run typecheck
+DATABASE_URL=postgresql://.../cdr_test npm run db:migrate && npm test
+npm run db:generate                # after changing src/db/schema.ts
 ```
-src/lib/fields.ts     field alias table (add your CDR dialect here)
-src/lib/scrub.ts      parse + normalise + derive + quality score
-src/lib/quality.ts    flags, quarantine, repeat-dial
-src/lib/pipeline.ts   scrub → persist → broadcast (+ reconciliation)
-src/lib/stats.ts      KPIs, breakdowns, series, baselines, filters
-src/lib/insights.ts   thresholds, alert rules, FAS/NER detection
-src/lib/predict.ts    empirical-Bayes predictor
-src/lib/sources.ts    folder/rest/sse/ws/tcp/udp/dialer source runners
-src/lib/reports.ts    HTML/MD/CSV/JSON report writers
-src/components/       Overview · Health · Real-time · Sources · Ingest · Predict · Reports
-public/browser_source.js   paste into a browser tab to push CDRs
-```
 
-## Honest about the data
+CI (GitHub Actions) runs lint, typecheck, migrations, tests against PostgreSQL, the Next.js build and the Docker build.
 
-`answered` is derived from `duration ≥ 1s` unless your CDR provides an explicit `answered` / `disposition` /
-`hangup_cause`. `call_success = answered + valid number + not failed disposition`. `billed_duration` is tracked but
-never used to infer `answered`. Prediction quality scales with how much history you ingest.
+## Notes on the data
+
+`answered` comes from the Vicidial status when there is one, else from an explicit field, else duration ≥ 1 s.
+`call_success` means a person was reached on a valid number. Predictions improve with history: ingest at least a few
+weeks of calls before relying on per-number scores.

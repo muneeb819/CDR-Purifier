@@ -8,6 +8,8 @@ import { sources as sourcesTable } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { ingestRecords, ingestText } from "./pipeline";
 import { parseText, type RawRecord } from "./scrub";
+import { loadCursors, parseTables, pullBatch, saveCursors, startCursor, type TableCursors } from "./vicidial-source";
+import { assertPortAllowed, assertUrlAllowed, redactConfig, resolveInbox, senderAllowed } from "./source-guard";
 
 type Config = Record<string, unknown>;
 type Stopper = () => void;
@@ -40,7 +42,7 @@ const registry: Map<string, Live> = (g.__cdrSources ??= new Map());
 export const SOURCE_KINDS: Record<string, { description: string; config: Record<string, string>; live: boolean }> = {
   folder: {
     description: "Watch an inbox folder; auto-ingest CSV/JSON/JSONL drops, then move to processed/",
-    config: { path: "data/inbox", interval: "2 (seconds)" },
+    config: { path: "(folder under CDR_INBOX_ROOT, blank = root)", interval: "2 (seconds)" },
     live: true,
   },
   webhook: {
@@ -58,6 +60,14 @@ export const SOURCE_KINDS: Record<string, { description: string; config: Record<
   rest: { description: "Poll an HTTP(S) REST API on an interval (JSON/JSONL/CSV)", config: { url: "https://...", interval: "10", headers: "{}", token: "" }, live: true },
   webaddress: { description: "Alias of rest — poll any web address", config: { url: "https://...", interval: "10" }, live: true },
   sse: { description: "Subscribe to a Server-Sent Events stream URL", config: { url: "https://.../events", headers: "{}" }, live: true },
+  vicidial: {
+    description: "Read-only pull from the Vicidial MySQL database (vicidial_log / vicidial_closer_log), resumes where it left off",
+    config: {
+      host: "10.0.0.5", port: "3306", user: "cdr_reader", password: "(or set CDR_VICIDIAL_DB_PASSWORD)", database: "asterisk",
+      tables: "outbound,inbound", interval: "30", start_from: "YYYY-MM-DD (default: last 24h)",
+    },
+    live: true,
+  },
   dialer: { description: "Poll a dialer CDR URL (Vicidial/Asterisk HTTP); token + field tolerant", config: { url: "http://dialer/cdr", interval: "5", token: "..." }, live: true },
   dialer_url: { description: "Alias of dialer", config: { url: "http://dialer/cdr", interval: "5", token: "..." }, live: true },
   tcp: { description: "Listen on IP:port for raw records, one JSON/CSV per line", config: { port: "5060", host: "0.0.0.0" }, live: true },
@@ -67,23 +77,6 @@ export const SOURCE_KINDS: Record<string, { description: string; config: Record<
 };
 
 /* ---------------------------------------------------------------- helpers */
-
-function ipAllowed(ip: string | undefined): boolean {
-  const list = (process.env.CDR_ALLOW_IPS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-  if (!list.length) return true;
-  const addr = (ip ?? "").replace(/^::ffff:/, "");
-  const toInt = (s: string) => s.split(".").reduce((a, o) => (a << 8) + Number(o), 0) >>> 0;
-  for (const entry of list) {
-    if (entry === addr) return true;
-    if (entry.includes("/") && /^\d+\.\d+\.\d+\.\d+$/.test(addr)) {
-      const [base, bitsS] = entry.split("/");
-      const bits = Number(bitsS);
-      const mask = bits === 0 ? 0 : (~0 << (32 - bits)) >>> 0;
-      if ((toInt(addr) & mask) === (toInt(base) & mask)) return true;
-    }
-  }
-  return false;
-}
 
 function num(v: unknown, d: number): number {
   const n = Number(v);
@@ -154,6 +147,7 @@ function lineIngester(ctx: Ctx, syslog = false) {
 }
 
 async function fetchText(url: string, config: Config, accept?: string, signal?: AbortSignal) {
+  await assertUrlAllowed(url);
   const headers: Record<string, string> = { ...(typeof config.headers === "object" && config.headers ? (config.headers as Record<string, string>) : {}) };
   if (accept) headers.Accept = accept;
   let u = url;
@@ -166,14 +160,14 @@ async function fetchText(url: string, config: Config, accept?: string, signal?: 
       u = x.toString();
     }
   }
-  return fetch(u, { headers, signal });
+  return fetch(u, { headers, signal, redirect: "error" });
 }
 
 /* ---------------------------------------------------------------- runners */
 
 const runners: Record<string, (ctx: Ctx) => Stopper> = {
   folder(ctx) {
-    const dir = path.resolve(String(ctx.config.path ?? "data/inbox"));
+    const dir = resolveInbox(ctx.config.path);
     const processed = path.join(dir, "processed");
     const failed = path.join(dir, "failed");
     fs.mkdirSync(processed, { recursive: true });
@@ -275,12 +269,14 @@ const runners: Record<string, (ctx: Ctx) => Stopper> = {
     let stopped = false;
     let ws: WebSocket | null = null;
     let retry: NodeJS.Timeout | null = null;
-    const connect = () => {
+    const connect = async () => {
       try {
+        await assertUrlAllowed(url, ["ws:", "wss:"]);
+        if (stopped) return;
         ws = new WebSocket(url);
       } catch (e) {
         ctx.fail(e);
-        retry = setTimeout(connect, 5000);
+        if (!stopped) retry = setTimeout(connect, 15000);
         return;
       }
       ws.onmessage = (ev) => {
@@ -292,7 +288,7 @@ const runners: Record<string, (ctx: Ctx) => Stopper> = {
         if (!stopped) retry = setTimeout(connect, 5000);
       };
     };
-    connect();
+    void connect();
     return () => {
       stopped = true;
       if (retry) clearTimeout(retry);
@@ -300,11 +296,63 @@ const runners: Record<string, (ctx: Ctx) => Stopper> = {
     };
   },
 
+  vicidial(ctx) {
+    let stopped = false;
+    let busy = false;
+    const c = ctx.config;
+    const tables = parseTables(c.tables);
+    const batch = num(c.batch, 5000);
+    let poolP: Promise<import("mysql2/promise").Pool> | null = null;
+    const pool = () =>
+      (poolP ??= import("mysql2/promise").then((m) =>
+        m.createPool({
+          host: String(c.host ?? ""),
+          port: num(c.port, 3306),
+          user: String(c.user ?? ""),
+          password: String(c.password || process.env.CDR_VICIDIAL_DB_PASSWORD || ""),
+          database: String(c.database ?? "asterisk"),
+          dateStrings: true,
+          connectionLimit: 2,
+          connectTimeout: 10000,
+        }),
+      ));
+    const tick = async () => {
+      if (busy || stopped) return;
+      busy = true;
+      try {
+        await assertUrlAllowed(`mysql://${c.host}:${num(c.port, 3306)}`, ["mysql:"]);
+        const p = await pool();
+        const query = async (q: string, params: unknown[]) => (await p.query(q, params))[0] as Record<string, unknown>[];
+        const cursors: TableCursors = await loadCursors(ctx.name);
+        for (const t of tables) {
+          // drain in batches, saving the cursor after each one so a restart never re-reads or skips
+          for (let i = 0; i < 20 && !stopped; i++) {
+            const { records, next, full } = await pullBatch(query, t, cursors[t] ?? startCursor(c), batch);
+            if (records.length) await ctx.push(records);
+            cursors[t] = next;
+            await saveCursors(ctx.name, cursors);
+            if (!full) break;
+          }
+        }
+      } catch (e) {
+        if (!stopped) ctx.fail(e);
+      }
+      busy = false;
+    };
+    const h = setInterval(tick, num(c.interval, 30) * 1000);
+    void tick();
+    return () => {
+      stopped = true;
+      clearInterval(h);
+      void poolP?.then((p) => p.end()).catch(() => {});
+    };
+  },
+
   tcp(ctx) {
     const port = num(ctx.config.port, 5060);
     const host = String(ctx.config.host ?? "0.0.0.0");
     const server = net.createServer((sock) => {
-      if (!ipAllowed(sock.remoteAddress)) {
+      if (!senderAllowed(sock.remoteAddress)) {
         sock.destroy();
         ctx.fail(new Error(`blocked ${sock.remoteAddress}`));
         return;
@@ -333,7 +381,7 @@ const runners: Record<string, (ctx: Ctx) => Stopper> = {
     const host = String(ctx.config.host ?? "0.0.0.0");
     const sock = dgram.createSocket("udp4");
     sock.on("message", (msg, rinfo) => {
-      if (!ipAllowed(rinfo.address)) return;
+      if (!senderAllowed(rinfo.address)) return;
       const li = lineIngester(ctx, true);
       msg.toString("utf8").split(/\r?\n/).forEach((l) => li.line(l));
       li.close();
@@ -356,6 +404,24 @@ runners.ip = runners.tcp;
 
 /* ------------------------------------------------------------- management */
 
+const URL_KINDS: Record<string, string[]> = {
+  rest: ["http:", "https:"], webaddress: ["http:", "https:"], dialer: ["http:", "https:"], dialer_url: ["http:", "https:"],
+  sse: ["http:", "https:"], websocket: ["ws:", "wss:"],
+};
+
+/** Reject unsafe source settings before anything starts or is saved. */
+export async function validateSource(name: string, kind: string, config: Config) {
+  if (!/^[\w.-]{1,64}$/.test(name)) throw new Error("source name: 1-64 letters, digits, dot, dash or underscore");
+  if (URL_KINDS[kind]) await assertUrlAllowed(String(config.url ?? ""), URL_KINDS[kind]);
+  if (kind === "folder") resolveInbox(config.path);
+  if (kind === "vicidial") {
+    if (!config.host || !config.user) throw new Error("vicidial source needs host and user");
+    await assertUrlAllowed(`mysql://${config.host}:${num(config.port, 3306)}`, ["mysql:"]);
+  }
+  if (kind === "tcp" || kind === "ip") assertPortAllowed(num(config.port, 5060));
+  if (kind === "udp") assertPortAllowed(num(config.port, 514));
+}
+
 export async function startSource(name: string, kind: string, config: Config = {}, persist = true) {
   const runner = runners[kind];
   if (!runner) {
@@ -364,6 +430,7 @@ export async function startSource(name: string, kind: string, config: Config = {
       info ? `Source kind '${kind}' is not a runnable source: ${info.description}` : `Unknown source kind '${kind}'`,
     );
   }
+  await validateSource(name, kind, config);
   if (registry.has(name)) stopSourceLive(name);
   const live: Live = {
     name, kind, config, startedAt: Date.now(),
@@ -420,7 +487,7 @@ function describe(s: Live) {
     name: s.name,
     kind: s.kind,
     running: true,
-    config: s.config,
+    config: redactConfig(s.config),
     started_at: new Date(s.startedAt).toISOString(),
     received: s.received,
     inserted: s.inserted,
@@ -437,7 +504,7 @@ export async function listSources() {
   for (const s of saved) {
     if (!registry.has(s.name)) {
       out.push({
-        name: s.name, kind: s.kind, running: false, config: s.config,
+        name: s.name, kind: s.kind, running: false, config: redactConfig(s.config),
         started_at: "", received: 0, inserted: 0, duplicates: 0, errors: 0, last_error: null, last_event_at: null,
       });
     }
@@ -452,7 +519,7 @@ export async function bootSources() {
   try {
     const saved = await db.select().from(sourcesTable);
     for (const s of saved) {
-      if (s.desired) await startSource(s.name, s.kind, s.config, false).catch(() => {});
+      if (s.desired) await startSource(s.name, s.kind, s.config, false).catch((e) => console.error(`[sources] could not start ${s.name}:`, e instanceof Error ? e.message : e));
     }
   } catch {
     /* table may not exist yet */
@@ -466,7 +533,7 @@ export async function bootSources() {
   if (env.CDR_SOURCE_TCP_PORT) envSources.push(["env-tcp", "tcp", { port: env.CDR_SOURCE_TCP_PORT }]);
   if (env.CDR_SOURCE_UDP_PORT) envSources.push(["env-udp", "udp", { port: env.CDR_SOURCE_UDP_PORT }]);
   if (env.CDR_SOURCE_DIALER_URL) envSources.push(["env-dialer", "dialer", { url: env.CDR_SOURCE_DIALER_URL, token: env.CDR_SOURCE_DIALER_TOKEN }]);
-  for (const [n, k, c] of envSources) await startSource(n, k, c, false).catch(() => {});
+  for (const [n, k, c] of envSources) await startSource(n, k, c, false).catch((e) => console.error(`[sources] could not start ${n}:`, e instanceof Error ? e.message : e));
 }
 
 export { parseText };

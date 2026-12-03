@@ -1,10 +1,9 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { api, getApiKey } from "@/lib/client";
+import { api } from "@/lib/client";
 import { Btn, Card, Err, Stat, Table, inputCls } from "./ui";
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
 
 export default function Ingest() {
   const [text, setText] = useState("");
@@ -13,7 +12,6 @@ export default function Ingest() {
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState<any>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [apiKey, setKey] = useState(getApiKey);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const run = async (fn: () => Promise<any>) => {
@@ -45,7 +43,7 @@ export default function Ingest() {
 
   const clear = async (source?: string) => {
     if (!confirm(source ? `Delete all '${source}' CDRs?` : "Delete ALL stored CDRs?")) return;
-    run(() => api(`/data${source ? `?source=${source}` : ""}`, { method: "DELETE" }));
+    run(() => api(`/data?confirm=DELETE${source ? `&source=${encodeURIComponent(source)}` : ""}`, { method: "DELETE" }));
   };
 
   const stats = res?.stats;
@@ -76,10 +74,6 @@ export default function Ingest() {
           <Btn kind="ghost" onClick={sample} disabled={busy}>Load 1,500 sample CDRs (7 days, with dupes + junk)</Btn>
           <Btn kind="ghost" onClick={() => clear("sample")} disabled={busy}>Remove sample data</Btn>
           <Btn kind="danger" onClick={() => clear()} disabled={busy}>Delete all CDRs</Btn>
-        </div>
-        <div className="mt-4 flex items-center gap-2 text-xs text-slate-400">
-          API key (only if CDR_API_KEY is set on the server):
-          <input className={`${inputCls} w-56`} type="password" value={apiKey} onChange={(e) => { setKey(e.target.value); localStorage.setItem("cdr_api_key", e.target.value); }} />
         </div>
       </Card>
 

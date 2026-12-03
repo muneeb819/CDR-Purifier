@@ -1,34 +1,19 @@
 "use client";
 
-export function getApiKey(): string {
-  if (typeof window === "undefined") return "";
-  return localStorage.getItem("cdr_api_key") ?? "";
-}
-
-export function setApiKey(k: string) {
-  localStorage.setItem("cdr_api_key", k);
-}
-
-export function withKey(url: string): string {
-  const k = getApiKey();
-  if (!k) return url;
-  return url + (url.includes("?") ? "&" : "?") + "api_key=" + encodeURIComponent(k);
-}
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+// The dashboard authenticates with an HttpOnly session cookie; nothing secret lives in the browser.
 export async function api<T = any>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
-  const k = getApiKey();
-  if (k) headers.set("X-API-Key", k);
   if (init.body && typeof init.body === "string" && !headers.has("content-type")) {
     headers.set("content-type", "application/json");
   }
-  const res = await fetch("/api" + path, { ...init, headers, cache: "no-store" });
+  const res = await fetch("/api" + path, { ...init, headers, cache: "no-store", credentials: "same-origin" });
+  if (res.status === 401 && typeof window !== "undefined") {
+    window.location.assign(new URL("/login?next=" + encodeURIComponent(window.location.pathname), window.location.origin).href);
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
   return data as T;
 }
-
 export const pct = (v: unknown, d = 1) =>
   v === null || v === undefined || v === "" ? "—" : `${(Number(v) * 100).toFixed(d)}%`;
 
