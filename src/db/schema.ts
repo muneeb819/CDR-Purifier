@@ -135,6 +135,9 @@ export const apiKeys = pgTable(
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
     createdBy: text("created_by"),
     lastUsedAt: timestamp("last_used_at", { mode: "date" }),
+    /** Lead Intelligence: the organization this key acts for, and its role there */
+    orgId: text("org_id"),
+    liRole: text("li_role"),
   },
   (t) => [uniqueIndex("api_keys_hash_idx").on(t.keyHash)],
 );
