@@ -74,7 +74,7 @@ const routes: Route[] = [
             count(*) filter (where status = 'REJECTED')::int invalid,
             count(*) filter (where duplicate_of is not null)::int duplicates
           from leads where org_id = ${o} and anonymized_at is null`),
-        db.execute(sql`select to_char(date_trunc('day', created_at), 'YYYY-MM-DD') day, classification, count(*)::int n from compliance_decisions
+        db.execute(sql`select to_char(date_trunc('day', created_at), 'YYYY-MM-DD') as "day", classification, count(*)::int n from compliance_decisions
           where org_id = ${o} and created_at > now() - (${days} || ' days')::interval group by 1, 2 order by 1`),
         db.execute(sql`select count(*)::int jobs, count(*) filter (where status = 'COMPLETED')::int completed, count(*) filter (where status = 'PARTIALLY_COMPLETED')::int partial,
             count(*) filter (where status = 'FAILED')::int failed, count(*) filter (where status in ('QUEUED','PROCESSING','VALIDATING'))::int active,
@@ -86,7 +86,7 @@ const routes: Route[] = [
           where p.org_id = ${o} group by p.id order by p.priority`),
         db.select().from(auditEvents).where(and(eq(auditEvents.orgId, o), sql`event_type <> 'lead.assessed'`)).orderBy(desc(auditEvents.at)).limit(12),
         db.execute(sql`select coalesce(quality_category,'NOT_ASSESSED') category, count(*)::int n from leads where org_id = ${o} and anonymized_at is null group by 1`),
-        db.execute(sql`select to_char(date_trunc('hour', finished_at), 'MM-DD HH24:00') hour, count(*)::int n from processing_tasks where org_id = ${o} and status = 'done' and finished_at > now() - interval '24 hours' group by 1 order by 1`),
+        db.execute(sql`select to_char(date_trunc('hour', finished_at), 'MM-DD HH24:00') as "hour", count(*)::int n from processing_tasks where org_id = ${o} and status = 'done' and finished_at > now() - interval '24 hours' group by 1 order by 1`),
       ]);
       return { days, totals: totals.rows[0], daily: daily.rows, jobs: jobsAgg.rows[0], providers: prov.rows, recent, quality: quality.rows, throughput: thr.rows, worker: workerStatus() };
     },

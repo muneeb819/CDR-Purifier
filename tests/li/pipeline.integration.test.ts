@@ -129,6 +129,23 @@ describe.skipIf(!hasDb)("lead intelligence pipeline (PostgreSQL)", () => {
     expect(await m.exporter.exportBlocker(ann, { destination: "csv", includeConditional: true, testMode: true }, "csv:test")).toMatch(/suppressed after/);
   });
 
+  it("every report and every dashboard / summary query runs on real data", async () => {
+    const { buildReport, REPORTS } = await import("@/li/reports");
+    for (const r of REPORTS) {
+      const rep = await buildReport(ctx, r.key, 30);
+      expect(rep.sections.length).toBeGreaterThan(0);
+    }
+    await Promise.all([import("@/li/api/ops"), import("@/li/api/compliance"), import("@/li/api/core"), import("@/li/api/leads")]);
+    const { allRoutes } = await import("@/li/http/router");
+    const fullCtx = { ...ctx, perms: new Set(["leads.read", "compliance.view", "reports.view", "pii.view", "audit.view"]) };
+    for (const path of ["/dashboard", "/system", "/quality/summary", "/compliance/summary", "/compliance/review", "/enrichment", "/providers", "/suppression", "/consent", "/audit", "/projects", "/jobs", "/imports", "/leads"]) {
+      const route = allRoutes().find((x) => x.method === "GET" && x.path === path);
+      expect(route, path).toBeTruthy();
+      const out = await route!.handler({ ctx: fullCtx, url: new URL(`http://x/api/v1${path}?days=30`), params: {}, req: new Request("http://x"), body: async () => ({}) } as never);
+      expect(out, path).toBeTruthy();
+    }
+  });
+
   it("audit events are append-only", async () => {
     const err = await m.db.execute(m.sql`update audit_events set actor = 'x' where org_id = ${orgId}`).catch((e: any) => e);
     expect(String(err?.cause?.message ?? err?.message)).toMatch(/append-only/);

@@ -5,6 +5,10 @@ out of your lists, and predict answer / contact / transfer rates **before** a li
 
 Built for Vicidial contact centers; any CSV / JSON CDR dialect also works.
 
+**New: MMA Lead Intelligence.** The home page is now the Lead Intelligence console (lead quality, compliance screening,
+phone intelligence, review queue, approved exports to VICIdial, REST API v1). The original CDR console is still
+available under *CDR analytics* in the sidebar and at `/cdr`. See [docs/LEAD_INTELLIGENCE.md](docs/LEAD_INTELLIGENCE.md).
+
 ## What it does
 
 | Area | Details |
@@ -80,6 +84,9 @@ All settings are environment variables; see [`.env.example`](.env.example). The 
 | `CDR_TZ_OFFSET_MINUTES` | UTC offset of naive timestamps (Vicidial server time), e.g. `-300` for US Eastern |
 | `CDR_INBOX_ROOT`, `CDR_LISTEN_PORTS`, `CDR_ALLOW_IPS` | Limits for folder and tcp/udp sources |
 | `CDR_MAX_UPLOAD_MB` | Upload size cap (default 50) |
+| `MMA_ENCRYPTION_KEY` | Required to store provider credentials / integration secrets (AES-256-GCM) |
+| `MMA_STORAGE_DIR` | Disk location for uploaded lead files and exports (default `data/li`) |
+| `MMA_WORKER_CONCURRENCY` | Queue worker slots per process (default 4; `MMA_WORKERS=0` disables) |
 
 ## Development
 

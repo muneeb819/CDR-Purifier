@@ -26,7 +26,7 @@ const TABS = [
 
 const RANK: Record<string, number> = { viewer: 1, operator: 2, admin: 3 };
 
-export default function App() {
+export default function App({ embedded = false }: { embedded?: boolean }) {
   const [tab, setTab] = useState<(typeof TABS)[number][0]>("overview");
   const [me, setMe] = useState<{ name: string; role: string } | null>(null);
   useEffect(() => {
@@ -41,10 +41,10 @@ export default function App() {
   };
 
   return (
-    <div className="mx-auto max-w-7xl px-4 py-6">
+    <div className={embedded ? "" : "mx-auto max-w-7xl px-4 py-6"}>
       <header className="mb-5 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold text-white">CDR Purefier</h1>
+          <h1 className={embedded ? "text-xl font-semibold text-white" : "text-2xl font-semibold text-white"}>{embedded ? "CDR analytics" : "CDR Purefier"}</h1>
           <p className="text-sm text-slate-400">
             Scrub · track real-time &amp; historical performance · report · predict answer / success / transfer before dialing
           </p>
@@ -61,7 +61,7 @@ export default function App() {
               </button>
             ))}
           </nav>
-          {me && (
+          {me && !embedded && (
             <div className="flex items-center gap-2 text-xs text-slate-400">
               <span title={me.role}>{me.name} · {me.role}</span>
               <button onClick={logout} className="rounded-md border border-slate-700 px-2 py-1 text-slate-300 hover:bg-slate-800">Sign out</button>
