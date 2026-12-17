@@ -22,6 +22,27 @@
       "when": 1796253354539,
       "tag": "0002_vicidial_compliance",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797400298640,
+      "tag": "0003_lead_intelligence",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797400299318,
+      "tag": "0004_li_seed_and_guards",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797400331999,
+      "tag": "0005_api_key_org",
+      "breakpoints": true
     }
   ]
 }

@@ -10,10 +10,11 @@ export const SESSION_COOKIE = "cdr_session";
 export const SESSION_HOURS = Number(process.env.CDR_SESSION_HOURS ?? 12);
 export const ACTOR_HEADER = "x-cdr-actor";
 export const ROLE_HEADER = "x-cdr-role";
+export const PRINCIPAL_HEADER = "x-cdr-principal";
 
 /* ------------------------------------------------------------ permissions */
 
-export type Permission = "read" | "ingest" | "operate" | "admin";
+export type Permission = "read" | "ingest" | "operate" | "admin" | "any";
 
 const GRANTS: Record<Role | KeyRole, Permission[]> = {
   ingest: ["ingest"],
@@ -23,6 +24,7 @@ const GRANTS: Record<Role | KeyRole, Permission[]> = {
 };
 
 export function can(role: Role | KeyRole, p: Permission): boolean {
+  if (p === "any") return true;
   return GRANTS[role]?.includes(p) ?? false;
 }
 
@@ -30,6 +32,9 @@ export function can(role: Role | KeyRole, p: Permission): boolean {
 export function requiredPermission(method: string, pathname: string): Permission | null {
   const m = method.toUpperCase();
   if (pathname === "/api/health" || pathname === "/api/auth/login") return null;
+  // Lead Intelligence API: any signed-in principal; each route checks its own fine-grained permission.
+  if (pathname === "/api/v1/health") return null;
+  if (pathname.startsWith("/api/v1/")) return "any";
   if (pathname.startsWith("/api/auth/")) return "read"; // logout, me: any signed-in principal
   if (pathname.startsWith("/api/admin/")) return "admin";
   if (pathname === "/api/data") return "admin";

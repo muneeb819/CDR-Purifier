@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import {
-  ACTOR_HEADER, ROLE_HEADER, SESSION_COOKIE, can, clientIp, principalFromKey, principalFromSession,
+  ACTOR_HEADER, PRINCIPAL_HEADER, ROLE_HEADER, SESSION_COOKIE, can, clientIp, principalFromKey, principalFromSession,
   requiredPermission, type Principal,
 } from "@/lib/auth";
 import { rateLimit } from "@/lib/ratelimit";
@@ -15,8 +15,8 @@ function corsHeaders(origin: string | null): Record<string, string> {
   if (!allowed) return {};
   return {
     "access-control-allow-origin": CORS_ORIGINS.includes("*") ? "*" : origin,
-    "access-control-allow-headers": "content-type,x-api-key",
-    "access-control-allow-methods": "GET,POST,OPTIONS",
+    "access-control-allow-headers": "content-type,x-api-key,x-org-id,idempotency-key",
+    "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
     vary: "origin",
   };
 }
@@ -40,7 +40,7 @@ function sameOrigin(req: NextRequest): boolean {
 export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
   const isApi = pathname.startsWith("/api/");
-  const cors = pathname.startsWith("/api/ingest/") ? corsHeaders(req.headers.get("origin")) : {};
+  const cors = pathname.startsWith("/api/ingest/") || pathname.startsWith("/api/v1/") ? corsHeaders(req.headers.get("origin")) : {};
 
   if (isApi && req.method === "OPTIONS") return new NextResponse(null, { status: 204, headers: cors });
 
@@ -48,6 +48,7 @@ export async function proxy(req: NextRequest) {
   const headers = new Headers(req.headers);
   headers.delete(ACTOR_HEADER);
   headers.delete(ROLE_HEADER);
+  headers.delete(PRINCIPAL_HEADER);
 
   const ip = clientIp(req) ?? "unknown";
   const key = req.headers.get("x-api-key");
@@ -102,6 +103,7 @@ export async function proxy(req: NextRequest) {
 
   headers.set(ACTOR_HEADER, who.name);
   headers.set(ROLE_HEADER, who.role);
+  headers.set(PRINCIPAL_HEADER, `${who.kind}:${who.id}`);
   const res = NextResponse.next({ request: { headers } });
   Object.entries(cors).forEach(([k, v]) => res.headers.set(k, v));
   return res;
