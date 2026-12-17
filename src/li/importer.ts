@@ -185,9 +185,10 @@ export async function commitImport(ctx: Ctx, importId: string, o: CommitOpts) {
   if (imp.status !== "UPLOADED") throw new ApiError("CONFLICT", `import is already ${imp.status}`);
   if (!Object.values(o.mapping).includes("phone")) throw bad("map one column to 'phone' (required field)");
   const projectId = o.projectId ?? imp.projectId;
+  if (projectId) await assertProject(ctx, projectId);
   let job: typeof jobs.$inferSelect | null = null;
   if (o.startJob !== false) {
-    const profileId = o.profileId ?? (projectId ? (await db.select().from(projects).where(eq(projects.id, projectId)))[0]?.profileId : null);
+    const profileId = o.profileId ?? (projectId ? (await db.select().from(projects).where(and(eq(projects.id, projectId), eq(projects.orgId, ctx.orgId))))[0]?.profileId : null);
     if (!profileId) throw bad("choose a processing profile (or set a default on the project)");
     job = await createJob(ctx, { projectId, profileId, importId, name: o.jobName || `Import ${imp.filename}`, source: `file:${imp.filename}`, priority: o.priority });
   }
@@ -201,7 +202,14 @@ export async function commitImport(ctx: Ctx, importId: string, o: CommitOpts) {
   return { importId, jobId: job?.id ?? null, status: "VALIDATING" };
 }
 
+/** A project id supplied by a caller must belong to the caller's organization. */
+export async function assertProject(ctx: Ctx, projectId: string) {
+  const [p] = await db.select({ id: projects.id }).from(projects).where(and(eq(projects.id, projectId), eq(projects.orgId, ctx.orgId)));
+  if (!p) throw notFound("project");
+}
+
 export async function createJob(ctx: Ctx, o: { projectId: string | null; profileId: string; importId?: string | null; name: string; source: string; priority?: number }) {
+  if (o.projectId) await assertProject(ctx, o.projectId);
   const [prof] = await db.select().from(processingProfiles).where(eq(processingProfiles.id, o.profileId));
   if (!prof || (prof.orgId && prof.orgId !== ctx.orgId)) throw notFound("processing profile");
   const pv = await snapshotPolicy(prof, ctx.actor);

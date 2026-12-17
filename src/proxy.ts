@@ -16,7 +16,7 @@ function corsHeaders(origin: string | null): Record<string, string> {
   return {
     "access-control-allow-origin": CORS_ORIGINS.includes("*") ? "*" : origin,
     "access-control-allow-headers": "content-type,x-api-key,x-org-id,idempotency-key",
-    "access-control-allow-methods": "GET,POST,OPTIONS",
+    "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
     vary: "origin",
   };
 }

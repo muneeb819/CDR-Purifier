@@ -114,7 +114,7 @@ export async function processTask(task: Task, worker: string): Promise<{ outcome
     const ce = evaluateConsent(consents as ConsentRec[], profile.contactMode, now);
     consentBest = ce.best;
     if (profile.checks.consent !== "off") checks.push(ce.consent);
-    if (profile.checks.ai_automated !== "off") checks.push(ce.ai);
+    if (profile.checks.ai_automated !== "off" || profile.contactMode === "ai_prerecorded") checks.push(ce.ai);
     const consentDate = ce.best?.consentAt ?? null;
 
     /* external compliance providers, cache first */

@@ -25,6 +25,22 @@ export function maskLead<T extends Record<string, unknown>>(ctx: Ctx, l: T): T {
   return m as T;
 }
 
+const PHONE_RE = /(?<![\w-])\+?\d[\d\s().-]{8,}\d(?![\w-])/g;
+const EMAIL_RE = /([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*(@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/g;
+const PII_KEYS = new Set(["primary_e164", "primaryE164", "e164", "raw", "national", "phone", "email", "address", "dob", "last_name", "lastName", "full_name", "fullName"]);
+
+/** Recursively mask phone numbers and emails in nested data (check rows, quality details, provider payloads) for callers without pii.view. */
+export function redactDeep(v: unknown): unknown {
+  if (typeof v === "string") return v.replace(PHONE_RE, (m) => (m.replace(/\D/g, "").length >= 10 ? (maskPhone(m) ?? "•••") : m)).replace(EMAIL_RE, "$1•••$2");
+  if (Array.isArray(v)) return v.map(redactDeep);
+  if (v && typeof v === "object" && !(v instanceof Date)) {
+    const o: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(v)) o[k] = /(^id$|Id$|_id$|Ref$|_ref$)/.test(k) ? x : PII_KEYS.has(k) && x != null && typeof x !== "object" ? (k.toLowerCase().includes("phone") || k.includes("164") || k === "raw" || k === "national" ? (maskPhone(String(x)) ?? "•••") : "•••") : redactDeep(x);
+    return o;
+  }
+  return v;
+}
+
 function leadFilters(ctx: Ctx, q: URLSearchParams): SQL {
   const parts: SQL[] = [sql`l.org_id = ${ctx.orgId}`, sql`l.anonymized_at is null`];
   const eqf = (param: string, col: string) => {
@@ -87,16 +103,18 @@ async function leadDetail(ctx: Ctx, id: string) {
   for (const a of timeline.filter((a) => !["lead.assessed"].includes(a.eventType))) tl.push({ at: a.at, kind: "audit", text: `${a.eventType} by ${a.actor}${a.reason ? ` — ${a.reason}` : ""}` });
   tl.sort((a, b) => b.at.getTime() - a.at.getTime());
 
-  return {
+  const out = {
     lead: maskLead(ctx, lead as unknown as Record<string, unknown>),
     phones: phones.map((p) => maskLead(ctx, p as unknown as Record<string, unknown>)),
     import: imp ?? null,
     quality, assessments, checks, decisions: decs,
-    consent: pii ? consent : consent.map((c) => ({ ...c, phone: maskPhone(c.phone) })),
-    enrichment: enrich,
-    suppression: pii ? sup : sup.map((s) => ({ ...s, phone: maskPhone(s.phone) })),
+    consent, enrichment: enrich, suppression: sup,
     exports, tasks: taskRows, providerRequests: reqs, timeline: tl.slice(0, 300),
   };
+  if (pii) return out;
+  // no pii.view: hide free-form source data and mask every nested phone / email (spec §9.3)
+  out.lead = { ...out.lead, normalization: "[hidden: requires pii.view]", custom: "[hidden: requires pii.view]" };
+  return redactDeep(out) as typeof out;
 }
 
 const routes: Route[] = [
@@ -166,8 +184,8 @@ const routes: Route[] = [
       const [l] = await db.select().from(leads).where(and(eq(leads.id, id), eq(leads.orgId, ctx.orgId)));
       if (!l) throw notFound("lead");
       await db.transaction(async (tx) => {
-        await tx.update(leads).set({ firstName: null, lastName: null, fullName: null, email: null, address: null, dob: null, original: { anonymized: true }, custom: {}, normalization: {}, anonymizedAt: new Date(), updatedAt: new Date() }).where(eq(leads.id, id));
-        await tx.update(leadPhones).set({ raw: null }).where(eq(leadPhones.leadId, id));
+        await tx.update(leads).set({ firstName: null, lastName: null, fullName: null, email: null, address: null, dob: null, primaryE164: null, original: { anonymized: true }, custom: {}, normalization: {}, anonymizedAt: new Date(), updatedAt: new Date() }).where(eq(leads.id, id));
+        await tx.update(leadPhones).set({ raw: null, e164: null, national: null }).where(eq(leadPhones.leadId, id));
       });
       await record(ctx, { type: "lead.anonymized", entityType: "lead", entityId: id, reason });
       return { ok: true };

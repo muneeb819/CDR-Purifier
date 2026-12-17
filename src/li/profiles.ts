@@ -95,9 +95,12 @@ export const TEMPLATES: { key: string; name: string; description: string; config
 /** Fill any keys missing from a stored config (older versions) with defaults so evaluation is total. */
 export function withDefaults(c: Partial<ProfileConfig>): ProfileConfig {
   const b = base(c.contactMode ?? "live_agent", {});
+  const checks = { ...b.checks, ...(c.checks ?? {}) };
+  // AI / prerecorded voice always needs the AI-consent check, whatever the saved toggle says.
+  if ((c.contactMode ?? b.contactMode) === "ai_prerecorded" && checks.ai_automated === "off") checks.ai_automated = "required";
   return {
     ...b, ...c,
-    checks: { ...b.checks, ...(c.checks ?? {}) },
+    checks,
     onFail: { ...b.onFail, ...(c.onFail ?? {}) },
     freshnessDays: { ...b.freshnessDays, ...(c.freshnessDays ?? {}) },
     retry: { ...b.retry, ...(c.retry ?? {}) },

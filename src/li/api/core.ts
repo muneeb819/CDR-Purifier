@@ -134,8 +134,8 @@ const routes: Route[] = [
     method: "GET", path: "/projects", perm: "leads.read", tag: "projects", summary: "Projects with lead counts",
     handler: async ({ ctx }) => {
       const r = await db.execute(sql`select p.*, pr.name profile_name,
-        (select count(*)::int from leads l where l.project_id = p.id) leads,
-        (select count(*)::int from leads l where l.project_id = p.id and l.decision in ('ELIGIBLE_UNDER_POLICY','CONDITIONALLY_ELIGIBLE')) eligible
+        (select count(*)::int from leads l where l.project_id = p.id and l.org_id = p.org_id) leads,
+        (select count(*)::int from leads l where l.project_id = p.id and l.org_id = p.org_id and l.decision in ('ELIGIBLE_UNDER_POLICY','CONDITIONALLY_ELIGIBLE')) eligible
         from projects p left join processing_profiles pr on pr.id = p.profile_id where p.org_id = ${ctx.orgId} order by p.created_at desc`);
       return r.rows;
     },
