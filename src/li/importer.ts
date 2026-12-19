@@ -188,8 +188,8 @@ export async function commitImport(ctx: Ctx, importId: string, o: CommitOpts) {
   if (projectId) await assertProject(ctx, projectId);
   let job: typeof jobs.$inferSelect | null = null;
   if (o.startJob !== false) {
-    const profileId = o.profileId ?? (projectId ? (await db.select().from(projects).where(and(eq(projects.id, projectId), eq(projects.orgId, ctx.orgId))))[0]?.profileId : null);
-    if (!profileId) throw bad("choose a processing profile (or set a default on the project)");
+    const profileId = o.profileId ?? (await defaultScrubProfileId(ctx, projectId));
+    if (!profileId) throw bad("no scrub profile exists yet: create one under Profiles");
     job = await createJob(ctx, { projectId, profileId, importId, name: o.jobName || `Import ${imp.filename}`, source: `file:${imp.filename}`, priority: o.priority });
   }
   await db.update(imports).set({ status: "VALIDATING", mapping: o.mapping, projectId, startedAt: new Date(), jobId: job?.id ?? null }).where(eq(imports.id, importId));
@@ -200,6 +200,37 @@ export async function commitImport(ctx: Ctx, importId: string, o: CommitOpts) {
     if (job) await db.update(jobs).set({ status: "FAILED", error: `import failed: ${(e as Error).message.slice(0, 300)}` }).where(eq(jobs.id, job.id));
   });
   return { importId, jobId: job?.id ?? null, status: "VALIDATING" };
+}
+
+/**
+ * The profile a scrub uses when the user didn't pick one: the project's default, else the organization's
+ * "DNC and Litigator Screening" template, else its first profile. Picking a profile was a required step that
+ * blocked people who only wanted their leads scrubbed.
+ */
+export async function defaultScrubProfileId(ctx: Ctx, projectId: string | null): Promise<string | null> {
+  if (projectId) {
+    const [p] = await db.select({ profileId: projects.profileId }).from(projects).where(and(eq(projects.id, projectId), eq(projects.orgId, ctx.orgId)));
+    if (p?.profileId) return p.profileId;
+  }
+  const rows = await db.select({ id: processingProfiles.id, template: processingProfiles.template }).from(processingProfiles).where(eq(processingProfiles.orgId, ctx.orgId)).orderBy(processingProfiles.createdAt);
+  return (rows.find((r) => r.template === "dnc_litigator") ?? rows[0])?.id ?? null;
+}
+
+/** Scrub leads that were uploaded with "Check file only": queue a job for every lead of the import that has not been scrubbed. */
+export async function scrubImport(ctx: Ctx, importId: string, o: { profileId?: string | null }) {
+  const [imp] = await db.select().from(imports).where(and(eq(imports.id, importId), eq(imports.orgId, ctx.orgId)));
+  if (!imp) throw notFound("import");
+  if (imp.status === "UPLOADED") throw new ApiError("CONFLICT", "finish matching the columns first");
+  if (imp.status === "VALIDATING") throw new ApiError("CONFLICT", "the file is still being checked; scrub starts when it finishes");
+  if (imp.status === "FAILED") throw new ApiError("CONFLICT", "this file failed its check; upload it again");
+  const profileId = o.profileId ?? (await defaultScrubProfileId(ctx, imp.projectId));
+  if (!profileId) throw bad("no scrub profile exists yet: create one under Profiles");
+  const job = await createJob(ctx, { projectId: imp.projectId, profileId, importId, name: `Scrub ${imp.filename}`, source: `file:${imp.filename}` });
+  await db.update(imports).set({ jobId: job.id }).where(eq(imports.id, importId));
+  const queued = await enqueue(job.id, { importId });
+  if (!queued) await db.update(jobs).set({ status: "COMPLETED", completedAt: new Date() }).where(eq(jobs.id, job.id));
+  await record(ctx, { type: "import.scrub_started", entityType: "import", entityId: importId, after: { jobId: job.id, queued } });
+  return { importId, jobId: job.id, queued };
 }
 
 /** A project id supplied by a caller must belong to the caller's organization. */
