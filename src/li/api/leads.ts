@@ -2,14 +2,26 @@ import { and, desc, eq, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import {
   auditEvents, checkResults, complianceAssessments, consentRecords, decisions, enrichmentResults, exportRecords, importErrors,
-  imports, jobs, leadPhones, leads, processingProfiles, providerRequests, qualityAssessments, suppressionEntries, tasks,
+  imports, jobs, leadPhones, leads, processingProfiles, providerRequests, providers, qualityAssessments, suppressionEntries, tasks,
 } from "@/db/schema-li";
 import { maskPhone, record } from "../audit";
 import type { Ctx } from "../context";
 import { ApiError, bad, notFound } from "../http/errors";
 import { csvResponse, page, register, str, uuidParam, type Route } from "../http/router";
-import { commitImport, createJob, createLeadsDirect, enqueue, MAX_IMPORT_MB, stageUpload } from "../importer";
+import { commitImport, createJob, createLeadsDirect, defaultScrubProfileId, enqueue, MAX_IMPORT_MB, scrubImport, stageUpload } from "../importer";
+import { assessScrubReadiness } from "../scrub-readiness";
+import { listCounts } from "@/lib/suppression";
 import { setJobState } from "../worker";
+
+/** Whether DNC, state DNC and litigator checks have a working source for this organization right now. */
+export async function scrubReadiness(ctx: Ctx) {
+  const rows = await db.select().from(providers).where(eq(providers.orgId, ctx.orgId));
+  const lists = (await listCounts()).filter((l) => ["federal", "state", "litigator"].includes(l.list));
+  return assessScrubReadiness(
+    rows.map((p) => ({ adapter: p.adapter, enabled: p.enabled, hasCredentials: !!p.credentialsEnc, maxAgeDays: Number((p.config as Record<string, unknown> | null)?.maxAgeDays ?? 31) })),
+    lists,
+  );
+}
 
 const SORTABLE: Record<string, string> = { created: "l.created_at", score: "l.quality_score", decision: "l.decision", name: "l.last_name", state: "l.state", updated: "l.updated_at" };
 
@@ -50,7 +62,10 @@ function leadFilters(ctx: Ctx, q: URLSearchParams): SQL {
   eqf("projectId", "l.project_id");
   eqf("importId", "l.import_id");
   eqf("jobId", "l.last_job_id");
-  eqf("decision", "l.decision");
+  // decision=A,B selects several (the upload page's "Keep" download covers eligible and conditionally eligible)
+  const decs = (q.get("decision") ?? "").split(",").map((d) => d.trim()).filter(Boolean);
+  if (decs.length === 1) parts.push(sql`l.decision = ${decs[0]}`);
+  else if (decs.length > 1) parts.push(sql`l.decision = any(${sql.param(decs)}::text[])`);
   eqf("quality", "l.quality_category");
   eqf("status", "l.status");
   eqf("state", "l.state");
@@ -216,8 +231,22 @@ const routes: Route[] = [
     handler: async ({ ctx, params }) => {
       const [i] = await db.select().from(imports).where(and(eq(imports.id, uuidParam(params.id)), eq(imports.orgId, ctx.orgId)));
       if (!i) throw notFound("import");
-      const errs = await db.execute(sql`select severity, count(*)::int n from import_errors where import_id = ${i.id} group by severity`);
-      return { ...i, errorCounts: errs.rows };
+      const [errs, dec, reasons, readiness] = await Promise.all([
+        db.execute(sql`select severity, count(*)::int n from import_errors where import_id = ${i.id} group by severity`),
+        db.execute(sql`select decision, count(*)::int n from leads where import_id = ${i.id} and org_id = ${ctx.orgId} group by decision`),
+        db.execute(sql`select decision, decision_reason reason, count(*)::int n from leads where import_id = ${i.id} and org_id = ${ctx.orgId} and decision in ('BLOCKED', 'REVIEW_REQUIRED') and decision_reason is not null group by 1, 2 order by 3 desc limit 8`),
+        scrubReadiness(ctx),
+      ]);
+      // Plain result for the upload page: how many to keep, remove, check by hand, and how many are still waiting.
+      const by = Object.fromEntries((dec.rows as { decision: string; n: number }[]).map((r) => [r.decision, r.n]));
+      const result = {
+        keep: (by.ELIGIBLE_UNDER_POLICY ?? 0) + (by.CONDITIONALLY_ELIGIBLE ?? 0),
+        remove: by.BLOCKED ?? 0,
+        review: by.REVIEW_REQUIRED ?? 0,
+        waiting: (by.PENDING ?? 0) + (by.NOT_EVALUATED ?? 0),
+        topReasons: reasons.rows,
+      };
+      return { ...i, errorCounts: errs.rows, result, readiness };
     },
   },
   {
@@ -226,6 +255,20 @@ const routes: Route[] = [
       const b = await body();
       if (!b.mapping || typeof b.mapping !== "object") throw bad("mapping { header: field } required");
       return commitImport(ctx, uuidParam(params.id), { mapping: b.mapping, projectId: b.projectId ?? null, profileId: b.profileId ?? null, startJob: b.startJob !== false, jobName: str(b.jobName, 200) ?? undefined, priority: b.priority });
+    },
+  },
+  {
+    method: "POST", path: "/imports/:id/scrub", perm: ["lists.upload", "jobs.create"], tag: "imports", summary: "Scrub the leads of a file that was only checked: queues a job with the chosen or default scrub profile",
+    handler: async ({ ctx, params, body }) => {
+      const b = await body().catch(() => ({}) as Record<string, unknown>);
+      return scrubImport(ctx, uuidParam(params.id), { profileId: b?.profileId ? uuidParam(String(b.profileId), "profileId") : null });
+    },
+  },
+  {
+    method: "GET", path: "/scrub-readiness", perm: "leads.read", tag: "imports", summary: "Whether National DNC, state DNC and litigator checks have a working source, in plain words, plus the default scrub profile",
+    handler: async ({ ctx, url }) => {
+      const projectId = url.searchParams.get("projectId");
+      return { ...(await scrubReadiness(ctx)), defaultProfileId: await defaultScrubProfileId(ctx, projectId ? uuidParam(projectId, "projectId") : null) };
     },
   },
   {

@@ -27,7 +27,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
     items: [
       { key: "overview", label: "Overview", icon: "overview", perm: "reports.view", page: Overview },
       { key: "leads", label: "Leads", icon: "leads", perm: "leads.read", page: Leads },
-      { key: "imports", label: "Imports", icon: "upload", perm: "leads.read", page: Imports },
+      { key: "imports", label: "Upload & scrub", icon: "upload", perm: "leads.read", page: Imports },
       { key: "jobs", label: "Processing jobs", icon: "jobs", perm: "leads.read", page: Jobs },
     ],
   },
